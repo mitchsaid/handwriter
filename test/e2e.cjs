@@ -184,6 +184,19 @@ const { chromium } = require('playwright');
       assert.match(await text(), /the wonderful letter/);
       assert.equal(await page.isVisible('#accept-all'), false);
 
+      // start over: clean copy drops traces and cross-outs, blank clears, undo brings it back
+      await page.click('button[data-mode=traces]');
+      await page.click('#start-over');
+      await page.click('[data-start=clean]');
+      assert.ok((await spans()).every((s) => s.endsWith('#eq')));
+      assert.equal(await page.evaluate(() => handwriter.editor.trail.some((e) => e.ghost)), false);
+      await page.click('#start-over');
+      await page.click('[data-start=blank]');
+      assert.equal(await text(), '');
+      await page.keyboard.press('Control+z');
+      assert.match(await text(), /Dear Ada/);
+      await page.click('button[data-mode=clean]');
+
       assert.deepEqual(errors, []);
       console.log(`ok - ${renderer}`);
     } catch (e) {

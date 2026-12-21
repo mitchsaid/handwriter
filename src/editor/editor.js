@@ -223,6 +223,22 @@ export class Editor {
     this.applyText(text, null, 'accept', { noTrace: true });
   }
 
+  /** Accept every correction and drop every trace: a clean copy of the text. */
+  cleanCopy() {
+    this.acceptCrossOut();
+    for (const w of this.words) { delete w.struck; delete w.fix; }
+    this.trail = this.words.map((w) => ({ uid: w.uid, seed: w.seed, text: w.text }));
+    this.changed('cleanCopy');
+  }
+
+  /** A blank page, with no traces. Undo brings the old page back. */
+  clear() {
+    this.applyText('', [0, 0], 'clear', { noTrace: true });
+    this.trail = [];
+    this.render([0, 0]);
+    this.history[this.hIndex] = { ...this.snapshot(), sel: [0, 0] };
+  }
+
   changed(type) {
     this.render(this.getSelectionOffsets());
     this.pushHistory(type, this.getSelectionOffsets(), true);

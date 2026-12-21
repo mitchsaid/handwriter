@@ -19,6 +19,14 @@ and you can write an optional correction that goes small above them with a
 caret. Click a crossed-out word to accept the correction, edit it, or remove
 the cross-out; **Accept all** does every one at once.
 
+**Start over** offers a *Clean copy* (keep the text, accept every correction,
+drop every cross-out and trace), a *Blank page*, or the sample letter. Undo
+brings the old page back.
+
+An erased pencil word isn't just faded: the eraser scrubs back and forth, so
+patches of graphite survive, the rest smears into a grey haze, and faint
+grooves stay where the pencil pressed.
+
 The paper is ruled with the margin on the left, like a notebook.
 
 The finished page exports as SVG pen paths for AxiDraw-style plotters.

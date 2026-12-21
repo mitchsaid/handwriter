@@ -1,6 +1,6 @@
 import { HANDS, handById, writerHand } from './hands.js';
 import { InkCache } from './ink/cache.js';
-import { placeholderBackend } from './ink/placeholder.js';
+import { placeholderBackend, mulberry32, hashString } from './ink/placeholder.js';
 import { createPenGPT } from './ink/pengpt.js';
 import { Editor } from './editor/editor.js';
 import { tokenize, carryIdentity } from './editor/text.js';
@@ -146,6 +146,84 @@ function drawPatch(ctx, item, t) {
   ctx.fill(p);
   ctx.restore();
 }
+/**
+ * A rubbed-out pencil word. An eraser never gets everything: it scrubs back
+ * and forth, so some bits of graphite survive in patches, the rest is smeared
+ * into a grey haze over the scrubbed area, and the pressure of the pencil
+ * leaves faint grooves in the paper where the strokes were. Built once per
+ * word in a small offscreen canvas.
+ */
+function drawErased(ctx, item, t, weight, pen) {
+  if (t <= 0) return;
+  const scale = ctx.getTransform().a || 1;
+  const key = `${weight}|${scale}|${pen.id}|${pen.flow}`;
+  if (!item.erased || item.erased.key !== key) item.erased = { key, ...buildErased(item, weight, pen, scale) };
+  const e = item.erased;
+  if (!e.canvas) return;
+  ctx.save();
+  ctx.globalAlpha *= Math.min(1, t * 1.5);
+  ctx.drawImage(e.canvas, e.x, e.y, e.w, e.h);
+  ctx.restore();
+}
+
+function buildErased(item, weight, pen, scale) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const s of item.strokes) for (const [x, y] of s) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+  if (!isFinite(x0)) return {};
+  const pad = 8;
+  x0 -= pad; y0 -= pad; x1 += pad; y1 += pad;
+  const W = Math.ceil((x1 - x0) * scale), H = Math.ceil((y1 - y0) * scale);
+  const mk = (w, h) => { const c = document.createElement('canvas'); c.width = Math.max(1, w); c.height = Math.max(1, h); return c; };
+  const local = (c) => { const g = c.getContext('2d'); g.setTransform(scale, 0, 0, scale, -x0 * scale, -y0 * scale); return g; };
+  const rng = mulberry32(hashString(item.id));
+  // the word as it was written
+  const word = mk(W, H);
+  const wg = local(word);
+  wg.fillStyle = wg.strokeStyle = graphitePattern(wg);
+  wg.lineCap = wg.lineJoin = 'round';
+  drawItemFx(wg, { ...item, fx: null }, 1, weight, pen);
+  // the eraser: overlapping back-and-forth scrubs, each taking most of what it covers
+  const left = mk(W, H);
+  const lg = left.getContext('2d');
+  lg.drawImage(word, 0, 0);
+  const sg = local(left);
+  sg.globalCompositeOperation = 'destination-out';
+  sg.lineCap = sg.lineJoin = 'round';
+  const midY = (y0 + y1) / 2, h = y1 - y0;
+  for (let pass = 0; pass < 3; pass++) {
+    sg.globalAlpha = [0.9, 0.75, 0.6][pass];
+    sg.lineWidth = h * (0.35 + rng() * 0.2);
+    sg.beginPath();
+    const tilt = (rng() - 0.5) * 0.5;
+    let x = x0 + rng() * 6, up = rng() < 0.5;
+    sg.moveTo(x, midY);
+    while (x < x1) {
+      x += 3 + rng() * 6;
+      const y = midY + (up ? -1 : 1) * h * (0.15 + rng() * 0.25) + (x - x0) * tilt * 0.1;
+      sg.lineTo(x, y);
+      up = !up;
+    }
+    sg.stroke();
+  }
+  // smeared graphite: a cheap blur of the original word, by shrinking and enlarging it
+  const out = mk(W, H);
+  const og = out.getContext('2d');
+  const tiny = mk(Math.ceil(W / 7), Math.ceil(H / 7));
+  const tg = tiny.getContext('2d');
+  tg.imageSmoothingQuality = 'high';
+  tg.drawImage(word, 0, 0, tiny.width, tiny.height);
+  og.imageSmoothingQuality = 'high';
+  og.globalAlpha = 0.2;
+  og.drawImage(tiny, -W * 0.02, 0, W * 1.04, H);
+  // what the eraser missed
+  og.globalAlpha = 0.55;
+  og.drawImage(left, 0, 0);
+  // and the grooves the pencil pressed into the paper
+  og.globalAlpha = 0.07;
+  og.drawImage(word, 0, 0);
+  return { canvas: out, x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}
+
 let grain = null, grainFor = null;
 let bleedCanvas = null;
 
@@ -230,12 +308,10 @@ function paint({ paper, ink, w, h, gpu }) {
   }
   items.forEach((item, i) => {
     if (item.fill) return drawPatch(target, item, progress[i]);
-    const trace = item.kind === 'trace'; // erased pencil: a faint smudge stays
-    if (trace) { target.save(); target.globalAlpha = 0.22; }
-    const wgt = weightOf(item) * (trace ? 1.5 : 1);
+    if (item.kind === 'trace') return drawErased(target, item, progress[i], weightOf(item), fxPen);
+    const wgt = weightOf(item);
     if (effects) drawItemFx(target, item, progress[i], wgt, fxPen);
     else { target.lineWidth = wgt; drawItem(target, item, progress[i]); }
-    if (trace) target.restore();
   });
   if (target !== ink) {
     ink.save();
@@ -446,12 +522,39 @@ fxBtn.addEventListener('click', () => {
   host.requestPaint();
   save();
 });
-$('reset').addEventListener('click', () => {
+function resetSample() {
   localStorage.removeItem(STORE);
   editor.load(sampleState());
   anim.state.clear(); anim.queueEnd = 0;
   host.requestPaint();
+}
+$('reset').addEventListener('click', resetSample);
+
+// Start over: a clean copy of the text, a blank page, or the sample
+const startBtn = $('start-over');
+const startMenu = $('start-over-menu');
+function toggleStart(open = startMenu.hidden) {
+  startMenu.hidden = !open;
+  startBtn.setAttribute('aria-expanded', String(open));
+  if (!open) return;
+  const b = startBtn.getBoundingClientRect(), bar = startMenu.offsetParent?.getBoundingClientRect() || { left: 0, top: 0 };
+  startMenu.style.left = `${Math.max(8, Math.min(b.left - bar.left, innerWidth - startMenu.offsetWidth - 8))}px`;
+  startMenu.style.top = `${b.bottom - bar.top + 6}px`;
+}
+startBtn.addEventListener('click', () => toggleStart());
+startMenu.addEventListener('click', (e) => {
+  const act = e.target.closest('[data-start]')?.dataset.start;
+  if (!act) return;
+  toggleStart(false);
+  closePopovers();
+  if (act === 'clean') editor.cleanCopy();
+  else if (act === 'blank') { editor.clear(); doc.focus(); }
+  else resetSample();
 });
+document.addEventListener('pointerdown', (e) => {
+  if (!startMenu.hidden && !startMenu.contains(e.target) && e.target !== startBtn) toggleStart(false);
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !startMenu.hidden) toggleStart(false); });
 
 const badge = $('renderer');
 badge.textContent = host.label;
