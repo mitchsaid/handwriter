@@ -126,7 +126,7 @@ export class Editor {
   commit(sel) {
     if (this.mode !== 'traces') return;
     const busy = new Set();
-    if (sel && document.activeElement === this.el) {
+    if (sel && sel[0] === sel[1] && document.activeElement === this.el) { // a selection isn't writing
       for (let i = 0; i < this.wordRanges.length; i++) {
         const [s, e] = this.wordRanges[i];
         if (sel[1] >= s && sel[1] <= e) busy.add(this.words[i].uid);
@@ -325,6 +325,9 @@ export class Editor {
 
   onBeforeInput(e) {
     const t = e.inputType;
+    // settle what's been written against the selection as it is now: a quick
+    // Select all then Delete can arrive before the selectionchange event does
+    if (t.startsWith('delete')) this.commit(this.getSelectionOffsets());
     if (t === 'historyUndo' || t === 'historyRedo') {
       e.preventDefault();
       t === 'historyUndo' ? this.undo() : this.redo();
@@ -409,7 +412,8 @@ export class Editor {
     const live = new Map(this.words.map((w) => [w.uid, w]));
     for (const e of this.trail) {
       const w = live.get(e.uid);
-      if (!w || e.text == null || e.text !== w.text) continue;
+      // a word still being written counts too: Select all then Delete commits it and removes it at once
+      if (!w || (e.text != null && e.text !== w.text)) continue;
       const r = this.spanForUid(e.uid)?.getClientRects()[0];
       if (r) e.pos = { x: r.left - origin.left, y: r.top - origin.top };
     }

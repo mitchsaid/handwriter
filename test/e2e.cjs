@@ -209,6 +209,13 @@ const { chromium } = require('playwright');
       await page.mouse.click(p.x - 5, p.y);
       await page.keyboard.press('Control+a');
       await page.keyboard.press('Backspace');
+      // words written and wiped straight away leave traces too, pinned where they were
+      for (let round = 0; round < 2; round++) {
+        await page.keyboard.type('this is what', { delay: 10 });
+        await page.keyboard.press('Control+a');
+        await page.keyboard.press('Backspace');
+      }
+      assert.equal(await page.evaluate(() => [...document.querySelectorAll('#doc .ghost')].filter((g) => g.textContent === 'what').length), 2);
       await page.keyboard.type('Hi', { delay: 10 });
       const pos = await page.evaluate(() => {
         const d = document.getElementById('doc').getBoundingClientRect(), r = [...document.querySelectorAll('#doc .w')].find((s) => s.textContent === 'Hi').getBoundingClientRect();
