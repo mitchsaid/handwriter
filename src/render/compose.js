@@ -25,7 +25,7 @@ export function composePage({ doc, getInk, unitPx, asc, correction = null }) {
   }
 
   const place = (ink, x, base, scale) =>
-    ink.strokes.map((s) => s.map(([u, v]) => [x + u * unitPx * scale, base - v * unitPx * scale]));
+    smoothInk(ink).map((s) => s.map(([u, v]) => [x + u * unitPx * scale, base - v * unitPx * scale]));
   const raise = unitPx * 0.95;
   const runEndX = (run) => { const l = run[run.length - 1]; return l.x + (l.ink ? l.ink.advance * unitPx : 20); };
 
@@ -75,6 +75,44 @@ export function composePage({ doc, getInk, unitPx, asc, correction = null }) {
 }
 
 /** Runs of words matching `pred` that sit next to each other on one line. */
+/**
+ * PenGPT gives a point every few hundredths of a unit; joined with straight
+ * lines, curves show corners once the writing is large. Pass a centripetal
+ * Catmull-Rom spline through the points instead (it goes through every point
+ * and doesn't overshoot into loops), sampled finely enough for any size.
+ * Cached on the ink, since a word's ink never changes.
+ */
+const STEP = 0.025; // units between samples: about 1px at extra large
+export function smoothInk(ink) {
+  if (ink.smooth) return ink.smooth;
+  ink.smooth = ink.strokes.map((s) => {
+    if (s.length < 3) return s;
+    const out = [s[0]];
+    for (let i = 0; i < s.length - 1; i++) {
+      const p0 = s[Math.max(0, i - 1)], p1 = s[i], p2 = s[i + 1], p3 = s[Math.min(s.length - 1, i + 2)];
+      const len = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]);
+      const n = Math.min(16, Math.ceil(len / STEP));
+      for (let k = 1; k < n; k++) out.push(catmullRom(p0, p1, p2, p3, k / n));
+      out.push(p2);
+    }
+    return out;
+  });
+  return ink.smooth;
+}
+
+function catmullRom(p0, p1, p2, p3, t) {
+  const d = (a, b) => Math.max(1e-6, Math.sqrt(Math.hypot(b[0] - a[0], b[1] - a[1])));
+  const t1 = d(p0, p1), t2 = t1 + d(p1, p2), t3 = t2 + d(p2, p3);
+  const u = t1 + (t2 - t1) * t;
+  const lerp = (a, b, ta, tb) => {
+    const w = (u - ta) / (tb - ta || 1e-6);
+    return [a[0] + (b[0] - a[0]) * w, a[1] + (b[1] - a[1]) * w];
+  };
+  const A1 = lerp(p0, p1, 0, t1), A2 = lerp(p1, p2, t1, t2), A3 = lerp(p2, p3, t2, t3);
+  const B1 = lerp(A1, A2, 0, t2), B2 = lerp(A2, A3, t1, t3);
+  return lerp(B1, B2, t1, t2);
+}
+
 function groupRuns(words, pred, unitPx = 26) {
   const runs = [];
   let cur = null;
