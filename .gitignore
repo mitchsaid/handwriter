@@ -1,3 +1,4 @@
 node_modules/
 .DS_Store
 *.log
+weights/hand.npz.js

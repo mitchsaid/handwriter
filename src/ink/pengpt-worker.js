@@ -36,8 +36,19 @@ self.onmessage = async ({ data: m }) => {
 };
 
 async function download(url) {
-  const r = await fetch(url);
-  if (!r.ok) throw new Error(`weights not found (${r.status})`);
+  const r = await fetch(url).catch(() => null);
+  if (!r || !r.ok) {
+    // Some hosts can't serve .npz files. scripts/weights-module.mjs makes
+    // <weights>.js, the same bytes as a base64 module, for those hosts.
+    try {
+      const { default: b64 } = await import(`${url}.js`);
+      const bin = atob(b64), out = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+      return out.buffer;
+    } catch {
+      throw new Error(`weights not found (${r ? r.status : 'network error'})`);
+    }
+  }
   const total = +r.headers.get('content-length') || 0;
   if (!r.body) return r.arrayBuffer();
   const chunks = [];
