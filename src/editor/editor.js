@@ -30,6 +30,10 @@ export class Editor {
     this.words = [];
     this.baseline = [];
     this.view = 'draft';
+    // How Draft shows a deletion: struck through, painted over with white-out,
+    // or erased (pencil). With white-out and the eraser, the replacement is
+    // written on top of the old word instead of above it.
+    this.correction = 'strike';
     this.runs = [];
     this.wordRanges = [];
     this.composing = false;
@@ -83,6 +87,12 @@ export class Editor {
     this.view = view;
     this.render(sel);
     this.onChange('view');
+  }
+
+  setCorrection(mode) {
+    if (mode === this.correction) return;
+    this.correction = mode;
+    this.render(this.getSelectionOffsets());
   }
 
   /** Accept every correction: the current text becomes the new baseline. */
@@ -142,6 +152,16 @@ export class Editor {
       const st = span.dataset.state;
       if (st === 'margin') target = 0;
       else if (ink) target = ink.advance * unit * (st === 'ins' ? INS_SCALE : 1);
+      if (st === 'over' && ink) {
+        // the first replacing word is written over the deleted run before it,
+        // so it only needs whatever room the old words didn't leave
+        let covered = 0;
+        for (let g = span.previousElementSibling; g && 'ghost' in g.dataset; g = g.previousElementSibling) {
+          const gi = this.getInk(g.textContent, +g.dataset.seed, inkSlot(g));
+          covered += (gi ? gi.advance * unit : this.measure(g.textContent)) + (parseFloat(getComputedStyle(g).marginRight) || 0);
+        }
+        if (covered) target = Math.max(0, target - covered);
+      }
       span.style.letterSpacing = n ? `${((target - natural) / n).toFixed(2)}px` : '';
     }
     for (const gap of this.el.querySelectorAll('.gap')) {
@@ -257,6 +277,14 @@ export class Editor {
     const runOf = new Array(this.words.length).fill(-1);
     if (plan) plan.runs.forEach((r, ri) => { for (let i = r.start; i <= r.end; i++) runOf[i] = ri; });
     this.runs = plan ? plan.runs.map((r) => ({ ...r })) : [];
+    if (plan && this.correction !== 'strike') {
+      // replacements are written over the old words, never in the margin
+      for (const r of this.runs) if (plan.ghostsBefore[r.start].length) {
+        r.over = true;
+        r.margin = false;
+        for (let i = r.start; i <= r.end; i++) plan.state[i] = 'over';
+      }
+    }
     this.wordRanges = [];
     let wi = 0, off = 0;
     for (const tok of toks) {
@@ -321,6 +349,7 @@ export class Editor {
     const hasMargin = parseFloat(getComputedStyle(this.el).paddingRight) >= 150;
     let changed = false;
     this.runs.forEach((r, ri) => {
+      if (r.over) return;
       const inside = focused && at >= r.from && at <= r.to;
       const state = r.margin && hasMargin && !inside ? 'margin' : 'ins';
       if (r.state === state) return;

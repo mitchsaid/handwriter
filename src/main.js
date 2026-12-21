@@ -8,6 +8,7 @@ import { createHost, supportsHtmlInCanvas } from './render/hosts.js';
 import { composePage, drawItem, Animator } from './render/compose.js';
 import { toSVG } from './export/svg.js';
 import { createHandPicker } from './ui/hand-picker.js';
+import { drawItemFx } from './render/fx.js';
 
 const STORE = 'handwriter:v1';
 
@@ -70,7 +71,7 @@ const editor = new Editor(doc, {
   onLayout: () => host && host.requestPaint(),
   onChange: () => { save(); syncToolbar(); },
 });
-host = createHost(rendererKind, stage, doc, paint);
+host = createHost(rendererKind, stage, doc, paint, { gpu: params.get('gpu') !== 'off' });
 
 // ---------- painting ----------
 
@@ -102,37 +103,148 @@ function metrics() {
 
 function compose() {
   const m = metrics();
-  return composePage({ doc, getInk, unitPx: m.unitPx, asc: m.asc, marginLeft: m.marginLeft, marginRight: m.marginRight });
+  return composePage({ doc, getInk, unitPx: m.unitPx, asc: m.asc, marginLeft: m.marginLeft, marginRight: m.marginRight, correction: editor.correction });
 }
 
-function paint(ctx, w, h) {
+let effects = saved?.effects ?? true;
+// What the page is written with, and so how deletions look in Draft.
+const TOOLS = {
+  strike: { pencil: false, correction: 'strike' },
+  whiteout: { pencil: false, correction: 'whiteout' },
+  pencil: { pencil: true, correction: 'erase' },
+};
+let tool = TOOLS[saved?.tool] ? saved.tool : 'strike';
+const GRAPHITE = '#3e3f45';
+const inkColor = () => (TOOLS[tool].pencil ? GRAPHITE : hand.color);
+const penWeight = () => (TOOLS[tool].pencil ? hand.weight * 0.85 : hand.weight);
+let graphite = null;
+
+/** Grainy graphite: a noise tile used as the stroke style for pencil. */
+function graphitePattern(ctx) {
+  if (graphite) return graphite;
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d');
+  const img = g.createImageData(128, 128);
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let i = 0; i < img.data.length; i += 4) {
+    const v = 52 + rnd() * 30;
+    img.data[i] = v; img.data[i + 1] = v; img.data[i + 2] = v + 6; img.data[i + 3] = 120 + rnd() * 135;
+  }
+  g.putImageData(img, 0, 0);
+  graphite = ctx.createPattern(c, 'repeat');
+  return graphite;
+}
+
+function drawPatch(ctx, item, t) {
+  if (t <= 0) return;
+  const p = new Path2D();
+  item.fill.forEach(([x, y], i) => (i ? p.lineTo(x, y) : p.moveTo(x, y)));
+  p.closePath();
+  ctx.save();
+  ctx.globalAlpha = Math.min(1, t * 1.5);
+  ctx.fillStyle = '#fffefb';
+  ctx.shadowColor = 'rgba(60, 50, 30, 0.18)';
+  ctx.shadowBlur = 1.5;
+  ctx.shadowOffsetY = 0.5;
+  ctx.fill(p);
+  ctx.restore();
+}
+let grain = null;
+let bleedCanvas = null;
+
+/** A tile of paper grain for renderers without the WebGL pass. */
+function grainPattern(ctx) {
+  if (grain) return grain;
+  const c = document.createElement('canvas');
+  c.width = c.height = 192;
+  const g = c.getContext('2d');
+  const img = g.createImageData(192, 192);
+  let seed = 1;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let i = 0; i < img.data.length; i += 4) {
+    const v = 120 + rnd() * 70;
+    img.data[i] = v; img.data[i + 1] = v * 0.97; img.data[i + 2] = v * 0.9; img.data[i + 3] = 10 + rnd() * 14;
+  }
+  g.putImageData(img, 0, 0);
+  // a few fibres
+  g.strokeStyle = 'rgba(120, 100, 70, 0.05)';
+  for (let k = 0; k < 40; k++) {
+    const x = rnd() * 192, y = rnd() * 192, a = (rnd() - 0.5) * 0.6;
+    g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * 30, y + Math.sin(a) * 30); g.stroke();
+  }
+  grain = ctx.createPattern(c, 'repeat');
+  return grain;
+}
+
+function paint({ paper, ink, w, h, gpu }) {
   const m = metrics();
+  host.effects = effects;
   // paper
-  ctx.fillStyle = '#fbf8f1';
-  ctx.fillRect(0, 0, w, h);
-  ctx.lineWidth = 1;
-  ctx.strokeStyle = 'rgba(70, 110, 170, 0.16)';
-  ctx.beginPath();
-  for (let y = m.firstBase + m.desc * 0.35; y < h - 8; y += m.lineH) { ctx.moveTo(0, Math.round(y) + 0.5); ctx.lineTo(w, Math.round(y) + 0.5); }
-  ctx.stroke();
+  paper.fillStyle = '#fbf8f1';
+  paper.fillRect(0, 0, w, h);
+  if (effects && !gpu) { paper.fillStyle = grainPattern(paper); paper.fillRect(0, 0, w, h); }
+  paper.lineWidth = 1;
+  paper.strokeStyle = 'rgba(70, 110, 170, 0.16)';
+  paper.beginPath();
+  for (let y = m.firstBase + m.desc * 0.35; y < h - 8; y += m.lineH) { paper.moveTo(0, Math.round(y) + 0.5); paper.lineTo(w, Math.round(y) + 0.5); }
+  paper.stroke();
   if (m.hasMargin) {
-    ctx.strokeStyle = 'rgba(200, 80, 80, 0.28)';
-    ctx.beginPath();
-    ctx.moveTo(Math.round(m.marginRule) + 0.5, 0); ctx.lineTo(Math.round(m.marginRule) + 0.5, h);
-    ctx.stroke();
+    paper.strokeStyle = 'rgba(200, 80, 80, 0.28)';
+    paper.beginPath();
+    paper.moveTo(Math.round(m.marginRule) + 0.5, 0); paper.lineTo(Math.round(m.marginRule) + 0.5, h);
+    paper.stroke();
   }
   // ink
-  ctx.strokeStyle = hand.color;
-  ctx.lineWidth = hand.weight;
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
+  const pencil = TOOLS[tool].pencil;
+  host.pencil = pencil;
+  host.inkColor = inkColor();
+  ink.strokeStyle = pencil && effects ? graphitePattern(ink) : inkColor();
+  ink.fillStyle = ink.strokeStyle;
+  ink.lineCap = 'round';
+  ink.lineJoin = 'round';
   const now = performance.now();
   let animating = false;
-  for (const item of compose()) {
+  const items = compose();
+  const progress = items.map((item) => {
     const t = anim.progress(item, now);
     if (t < 1) animating = true;
-    ctx.lineWidth = item.kind === 'note' ? hand.weight * 0.8 : hand.weight;
-    drawItem(ctx, item, t);
+    return t;
+  });
+  const weightOf = (item) => (item.kind === 'note' ? penWeight() * 0.8 : penWeight());
+  let target = ink;
+  if (effects && !gpu) {
+    // Simple bleed for renderers without the WebGL pass: draw the ink once
+    // offscreen, then lay a faint blurred copy under the sharp one.
+    const W = ink.canvas.width, H = ink.canvas.height;
+    if (!bleedCanvas) bleedCanvas = document.createElement('canvas');
+    if (bleedCanvas.width !== W || bleedCanvas.height !== H) { bleedCanvas.width = W; bleedCanvas.height = H; }
+    target = bleedCanvas.getContext('2d');
+    target.setTransform(1, 0, 0, 1, 0, 0);
+    target.clearRect(0, 0, W, H);
+    target.setTransform(ink.getTransform());
+    Object.assign(target, { strokeStyle: ink.strokeStyle, fillStyle: ink.fillStyle, lineCap: 'round', lineJoin: 'round' });
+  }
+  items.forEach((item, i) => {
+    if (item.fill) return drawPatch(target, item, progress[i]);
+    const trace = item.kind === 'trace'; // erased pencil: a faint smudge stays
+    if (trace) { target.save(); target.globalAlpha = 0.17; }
+    const wgt = weightOf(item) * (trace ? 1.5 : 1);
+    if (effects) drawItemFx(target, item, progress[i], wgt, { pencil });
+    else { target.lineWidth = wgt; drawItem(target, item, progress[i]); }
+    if (trace) target.restore();
+  });
+  if (target !== ink) {
+    ink.save();
+    ink.setTransform(1, 0, 0, 1, 0, 0);
+    ink.globalAlpha = 0.45;
+    ink.filter = `blur(${(window.devicePixelRatio || 1) * 0.9}px)`;
+    ink.drawImage(bleedCanvas, 0, 0);
+    ink.filter = 'none';
+    ink.globalAlpha = 1;
+    ink.drawImage(bleedCanvas, 0, 0);
+    ink.restore();
   }
   return animating;
 }
@@ -190,6 +302,24 @@ $('replay').addEventListener('click', () => {
   host.requestPaint();
 });
 $('export').addEventListener('click', exportSVG);
+const toolSel = $('tool');
+toolSel.value = tool;
+editor.setCorrection(TOOLS[tool].correction);
+toolSel.addEventListener('change', () => {
+  tool = toolSel.value;
+  editor.setCorrection(TOOLS[tool].correction);
+  host.requestPaint();
+  save();
+});
+const fxBtn = $('effects');
+const syncFx = () => fxBtn.setAttribute('aria-pressed', String(effects));
+syncFx();
+fxBtn.addEventListener('click', () => {
+  effects = !effects;
+  syncFx();
+  host.requestPaint();
+  save();
+});
 $('reset').addEventListener('click', () => {
   localStorage.removeItem(STORE);
   editor.load({ ...sampleState(), view: 'draft' });
@@ -253,12 +383,14 @@ async function exportSVG() {
   editor.sizeSpans();
   await new Promise((r) => requestAnimationFrame(r));
   const items = compose();
-  const svg = toSVG(items, { width: doc.offsetWidth, height: doc.offsetHeight, strokeWidth: hand.weight, color: hand.color });
+  // A plotter can't paint white-out or erase: export only what stays on the page.
+  const kept = editor.correction === 'strike' ? items : items.filter((it) => !it.deleted);
+  const svg = toSVG(kept, { width: doc.offsetWidth, height: doc.offsetHeight, strokeWidth: penWeight(), color: inkColor() });
   window.__lastSVG = svg; // for tests
   if (lastExport) URL.revokeObjectURL(lastExport.url);
   lastExport = { svg, url: URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' })) };
   $('export-preview').src = lastExport.url;
-  const strokes = items.reduce((n, it) => n + it.strokes.length, 0);
+  const strokes = kept.reduce((n, it) => n + it.strokes.length, 0);
   $('export-stats').textContent = `${strokes} strokes · ${editor.view === 'draft' ? 'Draft view, with corrections' : 'Clean copy'} · ${(svg.length / 1024).toFixed(0)} KB`;
   const dlg = $('export-dialog');
   if (!dlg.open) dlg.showModal();
@@ -301,7 +433,7 @@ let saveTimer = 0;
 function save() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
-    try { localStorage.setItem(STORE, JSON.stringify({ ...editor.snapshot(), hand: hand.id })); } catch {}
+    try { localStorage.setItem(STORE, JSON.stringify({ ...editor.snapshot(), hand: hand.id, effects, tool })); } catch {}
   }, 300);
 }
 

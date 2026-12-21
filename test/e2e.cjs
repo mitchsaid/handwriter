@@ -105,6 +105,19 @@ const { chromium } = require('playwright');
 
       await page.click('#export-dialog button[value=close]');
 
+      // writing tools and effects
+      assert.match(await page.evaluate(() => handwriter.host.label), renderer === 'canvas' ? /WebGL/ : /Overlay/);
+      await page.selectOption('#tool', 'whiteout');
+      assert.ok(await page.evaluate(() => handwriter.compose().some((i) => i.kind === 'patch')), 'white-out patch');
+      assert.ok(await page.evaluate(() => document.querySelectorAll('#doc .w[data-state="over"]').length > 0), 'replacement written over');
+      await page.selectOption('#tool', 'pencil');
+      assert.ok(await page.evaluate(() => handwriter.compose().some((i) => i.kind === 'trace')), 'erased pencil trace');
+      await page.click('#effects');
+      assert.equal(await page.getAttribute('#effects', 'aria-pressed'), 'false');
+      await page.click('#effects');
+      await page.selectOption('#tool', 'strike');
+      await page.waitForTimeout(100);
+
       // accept corrections: baseline matches, draft shows nothing struck
       await page.click('#accept');
       assert.ok((await spans()).every((s) => s.endsWith('#eq')));

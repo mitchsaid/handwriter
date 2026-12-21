@@ -47,6 +47,8 @@ Add `?renderer=overlay` to the URL to force the fallback renderer, and
 | Strokes in page coordinates, animation | `src/render/compose.js` |
 | HTML-in-Canvas host and overlay fallback | `src/render/hosts.js` |
 | SVG plotter export | `src/export/svg.js` |
+| Pen effects (width, pooling, blots) | `src/render/fx.js` |
+| WebGL paper-and-ink pass | `src/render/gl.js` |
 | Hand picker (font-menu style) | `src/ui/hand-picker.js` |
 
 **The text is the source of truth.** It lives in a `contenteditable` with one
@@ -80,6 +82,25 @@ of PenGPT's hands, written as "Handwriting" next to their ids. Previews are
 generated only for rows on screen, and only after the document's own words.
 The menu has search, keyboard navigation and a Surprise me button.
 
+**Ink effects** (the *Ink effects* button turns them on and off) are worked
+out from the strokes. The line gets thicker where the pen slows into a turn
+and tapers at its ends. Ink pools where the pen lands and lifts, and blots at
+sharp turns and now and then where the pen rests. With HTML-in-Canvas, a
+WebGL2 pass (`src/render/gl.js`) combines the paper, the ink and the editable
+element (uploaded with `texElementSubImage2D`) in one shader. That pass adds
+paper grain and fibres, bleeds the ink along the fibres and darkens its
+edges, and puts the caret and selection through the same paper. The overlay
+fallback uses a grain tile and a blurred under-pass instead.
+
+**Writing with** picks one of three tools:
+- *Pen · strike-throughs*: the default.
+- *Pen · white-out*: Draft paints over deletions with correction fluid, and
+  writes the replacement on top of the dried patch.
+- *Pencil · eraser*: graphite strokes that catch the paper's tooth. Erased
+  words leave a faint smudge, and the replacement is written over it.
+
+Plotter export leaves out white-out and erased words, which a pen can't draw.
+
 **Re-roll.** Hover a word and press ↻, or press Alt+R, to redraw an illegible
 word with a new seed. The new seed sticks to that word.
 
@@ -103,10 +124,9 @@ rules.
 
 ## Next steps
 
-1. **Ink and paper.** A WebGL pass over the whole HTML-in-Canvas surface:
-   blots where the pen pauses, pooling at stroke ends, line width that varies
-   with speed, and bleed into paper grain. The overlay fallback gets a
-   simpler version.
+1. **Real pen timing.** PenGPT's points are evenly spaced, so the effects
+   use curvature in place of pen speed. The model's own token timing could
+   drive them instead.
 2. **Own-hand capture.** Let the user write a few words on a pad, then fit a
    writer embedding to them. PenGPT does this offline in PyTorch today.
 3. **Legibility check.** Run optional OCR on each new word and re-roll it

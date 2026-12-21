@@ -22,6 +22,14 @@
       <button type="button" id="discard" title="Throw away every correction since the baseline">Discard</button>
       <div id="hand-picker"></div>
       <button type="button" id="reroll" title="Redraw the word at the caret (Alt+R)">↻ Re-roll word</button>
+      <label class="hand">Writing with
+        <select id="tool" title="What the page is written with, and how deletions look in Draft">
+          <option value="strike">Pen · strike-throughs</option>
+          <option value="whiteout">Pen · white-out</option>
+          <option value="pencil">Pencil · eraser</option>
+        </select>
+      </label>
+      <button type="button" id="effects" class="toggle" aria-pressed="true" title="Pen and paper effects: varying line width, ink pooling, blots, bleed and paper grain">Ink effects</button>
       <button type="button" id="replay" title="Write the page again">Replay</button>
       <button type="button" id="export" title="SVG pen paths for AxiDraw-style plotters">Export SVG</button>
     </div>

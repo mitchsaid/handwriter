@@ -8,7 +8,7 @@ import { INS_SCALE, inkSlot } from '../editor/editor.js';
 const NOTE_SCALE = 0.6;
 const MARK_SCALE = 0.5;
 
-export function composePage({ doc, getInk, unitPx, asc, marginLeft, marginRight }) {
+export function composePage({ doc, getInk, unitPx, asc, marginLeft, marginRight, correction = 'strike' }) {
   const origin = doc.getBoundingClientRect();
   const items = [];
   const words = [];
@@ -32,21 +32,47 @@ export function composePage({ doc, getInk, unitPx, asc, marginLeft, marginRight 
 
   const raise = unitPx * 0.95;
 
-  // words
+  // Deleted words come first, then anything covering them, then the words
+  // written on top, so the layers stack (and animate) in that order.
+  const delRuns = groupRuns(words, (w) => w.state === 'del');
+  const runStart = new Map(); // first deleted word of each run -> run
+  for (const run of delRuns) runStart.set(run[0], run);
+  const runEndX = (run) => { const l = run[run.length - 1]; return l.x + (l.ink ? l.ink.advance * unitPx : 20); };
+
   for (const w of words) {
-    if (!w.ink || w.state === 'margin') continue;
-    const scale = w.state === 'ins' ? INS_SCALE : 1;
-    const base = w.state === 'ins' ? w.base - raise : w.base;
-    items.push({ id: w.uid, sig: `${w.ink.key}|${w.state}`, kind: 'word', strokes: place(w.ink, w.x, base, scale) });
+    if (!w.ink || w.state !== 'del') continue;
+    const kind = correction === 'erase' ? 'trace' : 'word';
+    items.push({ id: w.uid, sig: `${w.ink.key}|del`, kind, deleted: true, strokes: place(w.ink, w.x, w.base, 1) });
   }
 
-  // strike-throughs: one stroke per run of deleted words on the same line
-  for (const run of groupRuns(words, (w) => w.state === 'del')) {
-    const first = run[0], last = run[run.length - 1];
-    const x0 = first.x - unitPx * 0.08;
-    const x1 = last.x + (last.ink ? last.ink.advance * unitPx : 20) + unitPx * 0.08;
-    const y = first.base - unitPx * 0.27;
-    items.push({ id: `strike:${first.uid}`, sig: `strike|${run.length}`, kind: 'mark', strokes: [wobblyLine(x0, y + 1.5, x1, y - 1.5, first.uid, unitPx)] });
+  for (const run of delRuns) {
+    const first = run[0];
+    const x0 = first.x - unitPx * 0.08, x1 = runEndX(run) + unitPx * 0.08;
+    if (correction === 'strike') {
+      // one strike-through per run of deleted words on the same line
+      const y = first.base - unitPx * 0.27;
+      items.push({ id: `strike:${first.uid}`, sig: `strike|${run.length}`, kind: 'mark', strokes: [wobblyLine(x0, y + 1.5, x1, y - 1.5, first.uid, unitPx)] });
+    } else if (correction === 'whiteout') {
+      // cover every ascender and descender of the deleted words
+      let top = 0.8, bottom = 0.15;
+      for (const w of run) if (w.ink) { top = Math.max(top, w.ink.bbox.y1); bottom = Math.max(bottom, -w.ink.bbox.y0); }
+      items.push({ id: `patch:${first.uid}`, sig: `patch|${run.length}`, kind: 'patch', deleted: true, strokes: [],
+        fill: blob(x0 - unitPx * 0.06, first.base - (top + 0.12) * unitPx, x1 + unitPx * 0.06, first.base + (bottom + 0.12) * unitPx, first.uid, unitPx) });
+    }
+  }
+
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    if (!w.ink || w.state === 'margin' || w.state === 'del') continue;
+    let x = w.x, base = w.base, scale = 1;
+    if (w.state === 'ins') { scale = INS_SCALE; base = w.base - raise; }
+    if (w.state === 'over') {
+      // the first replacing word starts where the deleted run started
+      let j = i - 1;
+      while (j >= 0 && words[j].state === 'del' && Math.abs(words[j].base - w.base) < 2 && !runStart.has(words[j])) j--;
+      if (j >= 0 && words[j].state === 'del' && runStart.has(words[j]) && Math.abs(words[j].base - w.base) < 2) x = words[j].x;
+    }
+    items.push({ id: w.uid, sig: `${w.ink.key}|${w.state}`, kind: 'word', strokes: place(w.ink, x, base, scale) });
   }
 
   // caret marks under inline insertions
@@ -117,6 +143,23 @@ function wobblyLine(x0, y0, x1, y1, seedStr, unitPx) {
   for (let i = 0; i <= n; i++) {
     const t = i / n;
     pts.push([x0 + (x1 - x0) * t, y0 + (y1 - y0) * t + (rng() - 0.5) * unitPx * 0.05]);
+  }
+  return pts;
+}
+
+/** A white-out patch: a rounded blob with a slightly uneven edge. */
+function blob(x0, y0, x1, y1, seedStr, unitPx) {
+  const rng = mulberry32(hashString('blob' + seedStr));
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, rx = (x1 - x0) / 2, ry = (y1 - y0) / 2;
+  const pts = [];
+  const n = 48;
+  for (let k = 0; k < n; k++) {
+    const a = (k / n) * Math.PI * 2;
+    // a squarish superellipse, so long words get a brush-stroke shape
+    const c = Math.cos(a), s = Math.sin(a);
+    const ex = Math.sign(c) * Math.abs(c) ** 0.35, ey = Math.sign(s) * Math.abs(s) ** 0.5;
+    const wob = 1 + (rng() - 0.5) * 0.06;
+    pts.push([cx + ex * rx * wob + (rng() - 0.5) * unitPx * 0.03, cy + ey * ry * wob]);
   }
   return pts;
 }

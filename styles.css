@@ -135,3 +135,6 @@ dialog::backdrop { background: rgba(30, 25, 15, .35); }
 .hp-sub { grid-column: 2; grid-row: 1 / span 2; font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; color: #9a917f; }
 .hp-row.inked .hp-label + .hp-sub:empty { display: none; }
 .hand-picker [hidden] { display: none !important; }
+
+.toggle[aria-pressed="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
+.toggle[aria-pressed="true"]:hover { background: #2b3b6b; }
