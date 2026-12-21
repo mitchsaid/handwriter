@@ -22,11 +22,16 @@
       <button type="button" id="accept-all" title="Replace every crossed-out word with its correction" hidden>Accept all</button>
       <div id="hand-picker"></div>
       <label class="hand">Pen <select id="pen" title="What the page is written with"></select></label>
+      <button type="button" id="adjust" aria-expanded="false" aria-controls="adjust-panel" title="Flow, bleed and nib for this pen">Adjust</button>
       <label class="hand">Paper <select id="paper" title="What the page is written on: rougher paper takes more ink and shows more grain"></select></label>
       <button type="button" id="reroll" title="Redraw the word at the caret (Alt+R)">↻ Re-roll word</button>
       <button type="button" id="effects" class="toggle" aria-pressed="true" title="Pen and paper effects: varying line width, ink pooling, blots, bleed and paper grain">Ink effects</button>
       <button type="button" id="replay" title="Write the page again">Replay</button>
       <button type="button" id="export" title="SVG pen paths for AxiDraw-style plotters">Export SVG</button>
+    </div>
+    <div id="adjust-panel" class="popover adjust" role="dialog" aria-label="Pen settings" hidden>
+      <div class="adjust-rows"></div>
+      <div class="adjust-foot"><span class="muted adjust-note"></span><button type="button" id="adjust-reset">Reset to preset</button></div>
     </div>
     <p id="mode-hint" class="mode-hint" aria-live="polite"></p>
   </header>

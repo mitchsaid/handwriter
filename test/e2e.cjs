@@ -159,6 +159,18 @@ const { chromium } = require('playwright');
 
       await page.click('#export-dialog button[value=close]');
 
+      // pen settings: fountain has flow, bleed, nib width and angle; pencil has no bleed or angle
+      await page.click('#adjust');
+      assert.equal(await page.locator('#adjust-panel input[type=range]').count(), 4);
+      await page.fill('#adj-flow', '0.1');
+      await page.dispatchEvent('#adj-flow', 'input');
+      assert.ok(await page.evaluate(() => handwriter.host.pen.flow) < 0.2 || renderer === 'overlay');
+      await page.click('#adjust-reset');
+      await page.selectOption('#pen', 'pencil');
+      assert.equal(await page.locator('#adjust-panel input[type=range]').count(), 2);
+      await page.keyboard.press('Escape');
+      await page.selectOption('#pen', 'fountain');
+
       // effects toggle
       assert.match(await page.evaluate(() => handwriter.host.label), renderer === 'canvas' ? /WebGL/ : /Overlay/);
       await page.click('#effects');

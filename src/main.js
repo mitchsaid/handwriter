@@ -9,7 +9,7 @@ import { composePage, drawItem, Animator } from './render/compose.js';
 import { toSVG } from './export/svg.js';
 import { createHandPicker } from './ui/hand-picker.js';
 import { drawItemFx } from './render/fx.js';
-import { PENS, PAPERS, penById, paperById } from './render/materials.js';
+import { PENS, PAPERS, penById, paperById, effectivePen, adjustable } from './render/materials.js';
 
 const STORE = 'handwriter:v2';
 
@@ -107,8 +107,11 @@ let effects = saved?.effects ?? true;
 // What the page is written with and on. The pen also sets how a trace looks.
 let pen = penById(saved?.pen ?? (saved?.tool === 'pencil' ? 'pencil' : 'fountain'));
 let surface = paperById(saved?.paper);
+// the user's adjustments to each pen, by pen id
+const penAdjust = saved?.penAdjust && typeof saved.penAdjust === 'object' ? saved.penAdjust : {};
+const penNow = () => effectivePen(pen, penAdjust[pen.id]);
 const inkColor = () => pen.color;
-const penWeight = () => hand.weight * pen.weight;
+const penWeight = () => hand.weight * penNow().weight;
 let graphite = null;
 
 /** Grainy graphite: a noise tile used as the stroke style for pencil. */
@@ -179,7 +182,7 @@ function paint({ paper, ink, w, h, gpu }) {
   host.surface = surface;
   paper.fillStyle = surface.color;
   paper.fillRect(0, 0, w, h);
-  if (effects && !gpu) { paper.fillStyle = grainPattern(paper); paper.fillRect(0, 0, w, h); }
+  if (!gpu) { paper.fillStyle = grainPattern(paper); paper.fillRect(0, 0, w, h); } // the paper doesn't change with ink effects
   paper.lineWidth = 1;
   if (surface.lines) {
     paper.strokeStyle = surface.lines;
@@ -195,7 +198,8 @@ function paint({ paper, ink, w, h, gpu }) {
   }
   // ink
   const pencil = !!pen.pencil;
-  host.pen = pen;
+  const fxPen = penNow();
+  host.pen = fxPen;
   host.inkColor = inkColor();
   ink.strokeStyle = pencil && effects ? graphitePattern(ink) : inkColor();
   ink.fillStyle = ink.strokeStyle;
@@ -211,7 +215,7 @@ function paint({ paper, ink, w, h, gpu }) {
   });
   const weightOf = (item) => (item.kind === 'note' ? penWeight() * 0.8 : penWeight());
   let target = ink;
-  const bleed = Math.min(1.6, pen.bleed * surface.bleed);
+  const bleed = Math.min(1.6, fxPen.bleed * surface.bleed);
   if (effects && !gpu && bleed > 0.02) {
     // Simple bleed for renderers without the WebGL pass: draw the ink once
     // offscreen, then lay a faint blurred copy under the sharp one.
@@ -229,7 +233,7 @@ function paint({ paper, ink, w, h, gpu }) {
     const trace = item.kind === 'trace'; // erased pencil: a faint smudge stays
     if (trace) { target.save(); target.globalAlpha = 0.22; }
     const wgt = weightOf(item) * (trace ? 1.5 : 1);
-    if (effects) drawItemFx(target, item, progress[i], wgt, pen);
+    if (effects) drawItemFx(target, item, progress[i], wgt, fxPen);
     else { target.lineWidth = wgt; drawItem(target, item, progress[i]); }
     if (trace) target.restore();
   });
@@ -375,10 +379,59 @@ editor.setTraceStyle(pen.trace);
 penSel.addEventListener('change', () => {
   pen = penById(penSel.value);
   editor.setTraceStyle(pen.trace);
+  if (!adjustPanel.hidden) buildAdjust();
   syncToolbar();
   host.requestPaint();
   save();
 });
+
+// ---------- pen settings ----------
+
+const adjustBtn = $('adjust');
+const adjustPanel = $('adjust-panel');
+function buildAdjust() {
+  const rows = adjustPanel.querySelector('.adjust-rows');
+  rows.replaceChildren();
+  for (const a of adjustable(pen)) {
+    const id = `adj-${a.key}`;
+    const label = Object.assign(document.createElement('label'), { htmlFor: id, textContent: a.label });
+    const input = Object.assign(document.createElement('input'), { type: 'range', id, min: a.min, max: a.max, step: a.step });
+    input.value = penAdjust[pen.id]?.[a.key] ?? pen[a.key];
+    input.addEventListener('input', () => {
+      penAdjust[pen.id] = { ...penAdjust[pen.id], [a.key]: +input.value };
+      host.requestPaint();
+      if (a.key === 'weight') editor.sizeSpans();
+      save();
+    });
+    const ends = document.createElement('div');
+    ends.className = 'ends';
+    ends.append(...a.ends.map((t) => Object.assign(document.createElement('span'), { textContent: t })));
+    rows.append(label, input, ends);
+  }
+  adjustPanel.querySelector('.adjust-note').textContent = `${pen.name} settings`;
+}
+function toggleAdjust(open = adjustPanel.hidden) {
+  adjustPanel.hidden = !open;
+  adjustBtn.setAttribute('aria-expanded', String(open));
+  if (!open) return;
+  buildAdjust();
+  const b = adjustBtn.getBoundingClientRect(), bar = adjustPanel.offsetParent?.getBoundingClientRect() || { left: 0, top: 0 };
+  adjustPanel.style.left = `${Math.max(8, Math.min(b.left - bar.left, innerWidth - adjustPanel.offsetWidth - 8))}px`;
+  adjustPanel.style.top = `${b.bottom - bar.top + 6}px`;
+}
+adjustBtn.addEventListener('click', () => toggleAdjust());
+$('adjust-reset').addEventListener('click', () => {
+  delete penAdjust[pen.id];
+  buildAdjust();
+  editor.sizeSpans();
+  host.requestPaint();
+  save();
+});
+document.addEventListener('pointerdown', (e) => {
+  if (!adjustPanel.hidden && !adjustPanel.contains(e.target) && e.target !== adjustBtn) toggleAdjust(false);
+});
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !adjustPanel.hidden) toggleAdjust(false); });
+
 paperSel.addEventListener('change', () => {
   surface = paperById(paperSel.value);
   host.requestPaint();
@@ -515,7 +568,7 @@ let saveTimer = 0;
 function save() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
-    try { localStorage.setItem(STORE, JSON.stringify({ ...editor.snapshot(), hand: hand.id, effects, pen: pen.id, paper: surface.id })); } catch {}
+    try { localStorage.setItem(STORE, JSON.stringify({ ...editor.snapshot(), hand: hand.id, effects, pen: pen.id, penAdjust, paper: surface.id })); } catch {}
   }, 300);
 }
 

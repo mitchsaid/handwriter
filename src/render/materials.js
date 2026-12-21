@@ -8,13 +8,54 @@
 // `trace` is how a deletion looks in Traces mode: ink is covered with
 // white-out, graphite is rubbed out and leaves a smudge.
 
+// Each pen is a preset. The Adjust panel changes four of its settings:
+//   flow   0 dry .. 1 wet: wetter ink is darker, pools and blots more; drier
+//          ink is lighter, skips over the grain and streaks
+//   bleed  how far ink spreads into the paper (scaled again by the paper)
+//   weight nib width
+//   angle  nib angle in degrees, for pens with a shaped nib (nib > 0 is how
+//          much thicker a stroke across the nib is than one along it)
 export const PENS = [
-  { id: 'fountain', name: 'Fountain pen', color: '#1d2b53', weight: 1.0, widthVar: 1.0, taper: 0.45, pool: 1.0, blots: 1.0, bleed: 1.0, tooth: 0.22, edge: 0.3, trace: 'whiteout' },
-  { id: 'ballpoint', name: 'Ballpoint', color: '#22348c', weight: 0.72, widthVar: 0.25, taper: 0.3, pool: 0.3, blots: 0.2, bleed: 0.06, tooth: 0.5, edge: 0.0, trace: 'whiteout' },
-  { id: 'fineliner', name: 'Fineliner', color: '#17171c', weight: 0.8, widthVar: 0.04, taper: 0.08, pool: 0, blots: 0, bleed: 0.22, tooth: 0.08, edge: 0.05, trace: 'whiteout' },
-  { id: 'marker', name: 'Marker', color: '#1b1b22', weight: 2.1, widthVar: 0.1, taper: 0.06, pool: 0.18, blots: 0, bleed: 1.2, tooth: 0.05, edge: 0.12, trace: 'whiteout' },
-  { id: 'pencil', name: 'Pencil', color: '#3e3f45', weight: 0.85, widthVar: 0.5, taper: 0.45, pool: 0, blots: 0, bleed: 0, tooth: 0.6, edge: 0, pencil: true, trace: 'erase' },
+  { id: 'fountain', name: 'Fountain pen', color: '#1d2b53', weight: 1.0, flow: 0.7, bleed: 1.0, nib: 0.65, angle: 40, widthVar: 0.8, taper: 0.5, pool: 0.8, blots: 0.8, streaks: 0.12, tooth: 0.22, edge: 0.45, trace: 'whiteout' },
+  { id: 'ballpoint', name: 'Ballpoint', color: '#22348c', weight: 0.72, flow: 0.45, bleed: 0.06, nib: 0, angle: 0, widthVar: 0.25, taper: 0.3, pool: 0.3, blots: 0.2, streaks: 0.16, tooth: 0.5, edge: 0.0, trace: 'whiteout' },
+  { id: 'fineliner', name: 'Fineliner', color: '#17171c', weight: 0.8, flow: 0.65, bleed: 0.22, nib: 0, angle: 0, widthVar: 0.04, taper: 0.08, pool: 0, blots: 0, streaks: 0.02, tooth: 0.08, edge: 0.05, trace: 'whiteout' },
+  { id: 'marker', name: 'Marker', color: '#1b1b22', weight: 2.1, flow: 0.75, bleed: 1.2, nib: 0.6, angle: 35, widthVar: 0.1, taper: 0.06, pool: 0.18, blots: 0, streaks: 0.22, tooth: 0.05, edge: 0.15, trace: 'whiteout' },
+  { id: 'pencil', name: 'Pencil', color: '#3e3f45', weight: 0.85, flow: 0.5, bleed: 0, nib: 0, angle: 0, widthVar: 0.5, taper: 0.45, pool: 0, blots: 0, streaks: 0, tooth: 0.6, edge: 0, pencil: true, trace: 'erase' },
 ];
+
+/** The settings the Adjust panel offers for a pen, with their ranges. */
+export function adjustable(pen) {
+  return [
+    { key: 'flow', label: pen.pencil ? 'Pressure' : 'Flow', min: 0, max: 1, step: 0.05, ends: pen.pencil ? ['light', 'heavy'] : ['dry', 'wet'] },
+    ...(pen.pencil ? [] : [{ key: 'bleed', label: 'Bleed', min: 0, max: 2.5, step: 0.05, ends: ['none', 'lots'] }]),
+    { key: 'weight', label: 'Nib width', min: 0.4, max: 3, step: 0.05, ends: ['fine', 'broad'] },
+    ...(pen.nib ? [{ key: 'angle', label: 'Nib angle', min: 0, max: 90, step: 1, ends: ['0°', '90°'] }] : []),
+  ];
+}
+
+const effCache = new Map();
+/** A pen preset with the user's adjustments, turned into drawing parameters. */
+export function effectivePen(pen, adj = {}) {
+  const key = pen.id + JSON.stringify(adj);
+  let e = effCache.get(key);
+  if (e) return e;
+  const flow = adj.flow ?? pen.flow;
+  const dry = 1 - flow;
+  e = {
+    ...pen,
+    flow,
+    bleed: (adj.bleed ?? pen.bleed) * (0.6 + 0.6 * flow),
+    weight: adj.weight ?? pen.weight,
+    angle: adj.angle ?? pen.angle,
+    alpha: pen.pencil ? 0.62 + 0.38 * flow : 0.74 + 0.24 * flow,
+    pool: pen.pool * (0.3 + flow),
+    blots: pen.blots * (0.15 + flow),
+    streaks: Math.min(0.9, pen.streaks * (0.3 + 2 * dry)),
+    tooth: pen.tooth * (0.55 + dry),
+  };
+  effCache.set(key, e);
+  return e;
+}
 
 export const PAPERS = [
   { id: 'notebook', name: 'Notebook', color: '#fbf8f1', lines: 'rgba(70, 110, 170, 0.16)', margin: 'rgba(200, 80, 80, 0.28)', grain: 1.0, fibre: 1.0, scale: 1.0, bleed: 1.0, tooth: 1.0 },

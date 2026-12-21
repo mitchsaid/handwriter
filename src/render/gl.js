@@ -38,16 +38,17 @@ void main() {
   vec4 ink = texture(uInk, uv);              // premultiplied
   vec4 el = texture(uEl, uv);                // premultiplied
   vec3 col;
+  // The paper looks the same with ink effects on or off.
+  vec2 gp = px * uSurf.z;
+  float grain = fbm(gp * 0.85);
+  float fibre = fbm(vec2(gp.x * 0.12 + gp.y * 0.05, gp.y * 1.4 - gp.x * 0.2));
+  paper *= 1.0 - 0.045 * uSurf.x * (grain - 0.5) - 0.03 * uSurf.y * (fibre - 0.5);
+  // recycled paper: the odd dark fleck
+  paper *= 1.0 - uSurf.w * 0.25 * smoothstep(0.93, 0.97, noise(px * 0.45 + 17.0));
   if (uFx < 0.5) {
     col = ink.rgb + paper * (1.0 - ink.a);
   } else {
     float uPencil = uPen.w;
-    vec2 gp = px * uSurf.z;
-    float grain = fbm(gp * 0.85);
-    float fibre = fbm(vec2(gp.x * 0.12 + gp.y * 0.05, gp.y * 1.4 - gp.x * 0.2));
-    paper *= 1.0 - 0.045 * uSurf.x * (grain - 0.5) - 0.03 * uSurf.y * (fibre - 0.5);
-    // recycled paper: the odd dark fleck
-    paper *= 1.0 - uSurf.w * 0.25 * smoothstep(0.93, 0.97, noise(px * 0.45 + 17.0));
     // bleed: average the ink around this point, wider along the fibres
     float r = (0.6 + (0.3 + 1.1 * fibre) * min(uPen.x, 2.5)) * uDpr;
     vec2 texel = 1.0 / uSize;

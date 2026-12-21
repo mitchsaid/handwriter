@@ -93,22 +93,27 @@ of PenGPT's hands, written as "Handwriting" next to their ids. Previews are
 generated only for rows on screen, and only after the document's own words.
 The menu has search, keyboard navigation and a Surprise me button.
 
-**Ink effects** (the *Ink effects* button turns them on and off) are worked
-out from the strokes. The line gets thicker where the pen slows into a turn
-and tapers at its ends. Ink pools where the pen lands and lifts, and blots at
-sharp turns and now and then where the pen rests. With HTML-in-Canvas, a
-WebGL2 pass (`src/render/gl.js`) combines the paper, the ink and the editable
-element (uploaded with `texElementSubImage2D`) in one shader. That pass adds
-paper grain and fibres, bleeds the ink along the fibres and darkens its
-edges, and puts the caret and selection through the same paper. The overlay
-fallback uses a grain tile and a blurred under-pass instead.
+**Ink effects** (the *Ink effects* button turns them on and off; the paper
+looks the same either way) are worked out from the strokes
+(`src/render/fx.js`). Each stroke is filled as one outline whose width
+follows the nib angle (thick across the nib, thin along it), pressure wander
+and slowing into turns. The pen lands with a small pool and lifts with a
+thinning exit rather than a dot. Strokes are slightly translucent, so where
+they cross the ink reads darker. Drier pens get the odd streak where the nib
+ran short, and wet ones the odd blot. With HTML-in-Canvas, a WebGL2 pass
+(`src/render/gl.js`) combines the paper, the ink and the editable element
+(uploaded with `texElementSubImage2D`) in one shader. It bleeds the ink along
+the paper fibres, darkens its drying edges, lets dry ink skip over the grain,
+and puts the caret and selection through the same paper. The overlay fallback
+uses a grain tile and a blurred under-pass instead.
 
-**Pen** (`src/render/materials.js`) sets how the line behaves and how the ink
-meets the paper: *Fountain pen* (varying width, pools, blots, bleed, darker
-drying edges), *Ballpoint* (thin and even, skips over grain), *Fineliner*
-(uniform and crisp), *Marker* (broad, soaks in) and *Pencil* (graphite that
-catches the paper's tooth). Pens make white-out traces; the pencil makes
-eraser smudges.
+**Pen** (`src/render/materials.js`) is a preset: *Fountain pen*, *Ballpoint*
+(thin and even, skips over grain), *Fineliner* (uniform and crisp),
+*Marker* (broad chisel, soaks in) and *Pencil* (graphite that catches the
+paper's tooth). **Adjust** changes the current pen's flow (dry to wet;
+pressure for pencil), bleed, nib width and, for shaped nibs, nib angle. The
+settings are kept per pen, and Reset goes back to the preset. Pens make
+white-out traces; the pencil makes eraser smudges.
 
 **Paper** sets colour, ruling, grain and fibre, which scale the pen's bleed
 and skipping: *Notebook*, *Smooth (coated)* (barely bleeds), *Cotton letter
