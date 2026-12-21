@@ -1,30 +1,29 @@
 # Handwriter
 
 A handwritten word processor prototype. You type and edit ordinary text; every
-word is drawn as pen strokes. Editing works the way a word processor does, and
-three modes decide what deleting does (a line under the toolbar says which
+word is drawn as pen strokes. Editing works the way a word processor does,
+and two modes decide what deleting does (a line under the toolbar says which
 one is on):
 
 - **Clean:** deleting removes the writing completely, as in any word
   processor. Changed words quietly re-ink.
-- **Traces:** deleting removes the word but leaves a trace. A pen leaves
-  white-out, and a pencil leaves a faint rubbed-out smudge. Whatever you write
-  in that spot goes on top. A word leaves a trace once you've moved on from
-  it, so fixing a typo in the word you're writing leaves nothing.
-- **Corrections:** nothing is removed. Deleted words are struck through,
-  short insertions are written above a caret mark, and long insertions move
-  to the margin as numbered notes once the caret leaves them. **Accept**
-  makes them final and **Discard** takes them back.
+- **Traces:** deleting removes the word, but its trace stays on the page
+  exactly where it was, as part of the paper: white-out for a pen, a faint
+  rubbed-out smudge for pencil. The text flows back over it, so new writing
+  goes on top. A word leaves a trace once you've moved on from it, so fixing a
+  typo in the word you're writing leaves nothing.
 
-Each mode keeps its own record (the trail of traces, the corrections
-baseline). Edits made in another mode are carried into it without marks, so
-marks only ever come from edits made in that mode.
+**Crossing out** is something you do to words, not a mode. Select words and
+press **Cross out** (Ctrl+Shift+X). They stay in the text, struck through,
+and you can write an optional correction that goes small above them with a
+caret. Click a crossed-out word to accept the correction, edit it, or remove
+the cross-out; **Accept all** does every one at once.
+
+The paper is ruled with the margin on the left, like a notebook.
 
 The finished page exports as SVG pen paths for AxiDraw-style plotters.
 
-![Corrections mode](docs/draft-view.png)
-
-![Traces mode: "train" painted over with white-out and "bus" written on top](docs/traces-mode.png)
+![Traces mode with a cross-out: "twice" struck with "three times" above, and "the train" deleted, its white-out left on the page with the text flowing over it](docs/traces-mode.png)
 
 The handwriting comes from [PenGPT](https://github.com/greydanus/pengpt) by
 Sam Greydanus, a 6M-parameter transformer that runs on the user's device in a
@@ -49,7 +48,7 @@ Add `?renderer=overlay` to the URL to force the fallback renderer, and
 | Piece | File |
 | --- | --- |
 | Editable text, word spans, undo, modes and their markup | `src/editor/editor.js` |
-| Tokenising, word diff, identity tracking, Corrections and Traces plans | `src/editor/text.js` |
+| Tokenising, word diff, identity tracking, Traces plan | `src/editor/text.js` |
 | Ink cache keyed by word, hand and seed | `src/ink/cache.js` |
 | PenGPT ink backend (worker + request queue) | `src/ink/pengpt-worker.js`, `src/ink/pengpt.js` |
 | PenGPT model code, vendored unchanged (Apache-2.0) | `vendor/pengpt/` |
@@ -121,15 +120,14 @@ Plotter export leaves out white-out and erased words, which a pen can't draw.
 **Re-roll.** Hover a word and press ↻, or press Alt+R, to redraw an illegible
 word with a new seed. The new seed sticks to that word.
 
-**Corrections markup.** Corrections mode diffs the current words against a baseline
-(**Accept** makes the current text the new baseline, and
-**Discard** goes back to it). Words that have been deleted stay in the DOM as
-non-editable spans so they keep their place in the line. New writing at the
-start or end of a paragraph is ordinary ink, not a correction.
+**How it's kept.** Crossed-out words carry a flag and their correction in
+the word list. Traces mode keeps a trail of everything written, with where
+each word sat on the page; a deleted word becomes a non-editable span pinned
+at that spot, outside the text flow.
 
 **Export.** **Export SVG** opens a preview with Download and Copy buttons (Copy is there because some embedded viewers block downloads). The file has one unfilled `<path>` per stroke, in writing order, inside a
 single Inkscape layer, with the page sized in millimetres. The export includes
-whichever mode is on (Corrections exports the corrections), but not the paper
+cross-outs and their corrections, but not the paper
 rules.
 
 ## Ground rules

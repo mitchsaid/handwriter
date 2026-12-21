@@ -29,22 +29,23 @@ const { chromium } = require('playwright');
       const spans = () => page.evaluate(() => [...document.querySelectorAll('#doc .w')].map((s) => `${s.textContent}#${s.dataset.seed}#${s.dataset.state}`));
       const text = () => page.evaluate(() => handwriter.editor.text);
 
-      // sample draft: two struck words, a margin note, inline insertions
+      // sample: two crossed-out words, one with a correction above
       const start = await spans();
-      assert.equal(start.filter((s) => s.endsWith('#del')).length, 2);
-      assert.ok(start.some((s) => s.endsWith('#margin')));
-      assert.ok(start.some((s) => s.endsWith('#ins')));
+      assert.equal(start.filter((s) => s.endsWith('#struck')).length, 2);
+      assert.ok(start.some((s) => s.startsWith('wonderful#') && s.endsWith('#ins')));
+      assert.doesNotMatch(await text(), /wonderful/); // corrections aren't part of the text
 
       // typing keeps every other word's ink
-      const box = await page.evaluate(() => {
-        const r = [...document.querySelectorAll('#doc .w')].find((s) => s.textContent === 'promising.').getBoundingClientRect();
-        return { x: r.right - 2, y: r.top + r.height / 2 };
-      });
-      await page.mouse.click(box.x, box.y);
+      const at = (word) => page.evaluate((w) => {
+        const r = [...document.querySelectorAll('#doc .w')].find((s) => s.textContent === w).getBoundingClientRect();
+        return { x: r.right - 1, y: r.top + r.height / 2 };
+      }, word);
+      let p = await at('promising.');
+      await page.mouse.click(p.x, p.y);
       await page.keyboard.press('End');
       await page.keyboard.type(' See you soon.', { delay: 10 });
       const after = await spans();
-      for (const s of start.filter((s) => !s.endsWith('#margin'))) assert.ok(after.includes(s), `ink changed for ${s}`);
+      for (const s of start) assert.ok(after.includes(s), `ink changed for ${s}`);
       assert.match(await text(), /promising\. See you soon\.\n/);
 
       // backspaces coalesce into one undo step
@@ -52,15 +53,9 @@ const { chromium } = require('playwright');
       await page.keyboard.press('Control+z');
       assert.match(await text(), /See you soon\.\n/);
 
-      // margin note expands while the caret is inside it, collapses when it leaves
-      const marginWord = await page.evaluate(() => {
-        const r = [...document.querySelectorAll('#doc .w')].find((s) => s.textContent === 'Dear').getBoundingClientRect();
-        return { x: r.left + 5, y: r.top + r.height / 2 };
-      });
-      await page.mouse.click(marginWord.x, marginWord.y);
-      assert.ok((await spans()).some((s) => s.endsWith('#margin')));
-
       // re-roll changes exactly one word
+      p = await at('Dear');
+      await page.mouse.click(p.x - 10, p.y);
       const before = await spans();
       await page.keyboard.press('Alt+KeyR');
       const rolled = await spans();
@@ -72,41 +67,62 @@ const { chromium } = require('playwright');
       await page.keyboard.type('Hi', { delay: 10 });
       assert.match(await text(), /Dear Ada,\nHi\n/);
 
-      // Clean: no ghosts, no correction states, and deleting leaves nothing
-      await page.click('[data-mode=clean]');
-      assert.ok((await spans()).every((s) => s.endsWith('#eq')));
+      // Clean: deleting leaves nothing
       await page.keyboard.press('Backspace');
       await page.keyboard.press('Backspace');
-      assert.ok((await spans()).every((s) => s.endsWith('#eq')));
+      assert.equal((await spans()).filter((s) => s.endsWith('#del')).length, 0);
       assert.match(await text(), /Dear Ada,\n\n/);
-      assert.equal(await page.isHidden('#accept'), true);
 
-      // Traces: a finished word that's deleted leaves white-out, new writing goes on top
-      await page.click('[data-mode=traces]');
-      await page.keyboard.press('ArrowUp');
-      await page.keyboard.press('End');
-      await page.keyboard.type(' Bob ', { delay: 10 });
-      for (let i = 0; i < 4; i++) await page.keyboard.press('Backspace');
+      // Traces: a finished word that's deleted stays where it was, and the text flows over it
+      await page.click('button[data-mode=traces]');
+      p = await at('train');
+      await page.mouse.click(p.x, p.y);
+      const trainBox = await page.evaluate(() => { const r = [...document.querySelectorAll('#doc .w')].find((s) => s.textContent === 'train').getBoundingClientRect(); return [r.left, r.top]; });
+      for (let i = 0; i < 6; i++) await page.keyboard.press('Backspace');
       let st = await spans();
-      assert.ok(st.some((s) => s.startsWith('Bob#') && s.endsWith('#del')), 'Bob left a trace');
-      await page.keyboard.type(' Al', { delay: 10 });
+      assert.ok(st.some((s) => s.startsWith('train#') && s.endsWith('#del')), 'train left a trace');
+      const ghostBox = await page.evaluate(() => { const r = document.querySelector('#doc .ghost').getBoundingClientRect(); return [r.left, r.top]; });
+      assert.ok(Math.abs(ghostBox[0] - trainBox[0]) < 1 && Math.abs(ghostBox[1] - trainBox[1]) < 1, `trace stays put ${ghostBox} vs ${trainBox}`);
+      await page.keyboard.type(' bsu', { delay: 10 });
       await page.keyboard.press('Backspace');
-      await page.keyboard.type('l', { delay: 10 });
+      await page.keyboard.press('Backspace');
+      await page.keyboard.type('us', { delay: 10 });
       st = await spans();
       assert.equal(st.filter((s) => s.endsWith('#del')).length, 1, 'fixing the word being written leaves nothing');
-      assert.ok(st.some((s) => s.startsWith('Al#') && s.endsWith('#over')), 'written over the white-out');
+      const busX = await page.evaluate(() => [...document.querySelectorAll('#doc .w')].find((s) => s.textContent === 'bus').getBoundingClientRect().left);
+      assert.ok(busX < trainBox[0] + 30, 'new writing flows over the trace');
       assert.ok(await page.evaluate(() => handwriter.compose().some((i) => i.kind === 'patch')), 'white-out patch');
       await page.selectOption('#pen', 'pencil');
       assert.ok(await page.evaluate(() => handwriter.compose().some((i) => i.kind === 'trace')), 'erased pencil trace');
       assert.match(await page.textContent('#mode-hint'), /smudge/);
       await page.selectOption('#pen', 'fountain');
+      await page.click('button[data-mode=clean]');
+      assert.equal((await spans()).filter((s) => s.endsWith('#del')).length, 0);
 
-      // Corrections: the earlier sample corrections are still there; edits made in other modes aren't marked
-      await page.click('[data-mode=corrections]');
+      // Cross out a selected word, with a correction
+      p = await at('twice');
+      await page.mouse.dblclick(p.x - 8, p.y);
+      await page.click('#cross-out');
+      assert.ok(await page.isVisible('#fix-editor'));
+      await page.fill('#fix-input', 'three times');
+      await page.keyboard.press('Enter');
       st = await spans();
-      assert.equal(st.filter((s) => s.endsWith('#del')).length, 2);
-      assert.ok(st.some((s) => s.startsWith('Al#') && s.endsWith('#eq')));
-      assert.equal(await page.isVisible('#accept'), true);
+      assert.ok(st.some((s) => s.startsWith('twice#') && s.endsWith('#struck')));
+      assert.ok(st.some((s) => s.startsWith('three#') && s.endsWith('#ins')));
+      // its menu: accept it
+      p = await at('twice');
+      await page.mouse.click(p.x - 8, p.y);
+      assert.ok(await page.isVisible('#struck-menu'));
+      await page.click('#struck-menu [data-act=accept]');
+      assert.match(await text(), /I read it three times on the bus/);
+      // remove a cross-out
+      p = await at('finally');
+      await page.mouse.click(p.x - 8, p.y);
+      await page.click('#struck-menu [data-act=remove]');
+      assert.ok((await spans()).some((s) => s.startsWith('finally#') && s.endsWith('#eq')));
+      assert.equal(await page.isVisible('#accept-all'), true);
+      await page.keyboard.press('Control+z');
+      assert.ok((await spans()).some((s) => s.startsWith('finally#') && s.endsWith('#struck')));
 
       // pens and papers
       for (const p of ['ballpoint', 'fineliner', 'marker', 'fountain']) await page.selectOption('#pen', p);
@@ -136,9 +152,10 @@ const { chromium } = require('playwright');
       await page.click('#export');
       await page.waitForFunction(() => window.__lastSVG && document.getElementById('export-dialog').open);
       const svg = await page.evaluate(() => window.__lastSVG);
-      assert.ok((svg.match(/<path /g) || []).length > 200);
+      const paths = (svg.match(/<path /g) || []).length;
+      assert.ok(paths > 100, `${paths} paths`);
       assert.match(svg, /data-kind="mark"/);
-      assert.match(svg, /data-kind="note"/);
+      assert.match(svg, /data-kind="note"/); // corrections above crossed-out words
 
       await page.click('#export-dialog button[value=close]');
 
@@ -149,9 +166,11 @@ const { chromium } = require('playwright');
       await page.click('#effects');
       await page.waitForTimeout(100);
 
-      // accept corrections: baseline matches, draft shows nothing struck
-      await page.click('#accept');
+      // accept all: no crossed-out words left
+      await page.click('#accept-all');
       assert.ok((await spans()).every((s) => s.endsWith('#eq')));
+      assert.match(await text(), /the wonderful letter/);
+      assert.equal(await page.isVisible('#accept-all'), false);
 
       assert.deepEqual(errors, []);
       console.log(`ok - ${renderer}`);

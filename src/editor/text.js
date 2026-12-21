@@ -1,5 +1,5 @@
 // DOM-free text model helpers: tokenising, word diffs, identity tracking and
-// the draft (hand-correction) plan. Unit-tested in test/text.test.mjs.
+// the Traces plan. Unit-tested in test/text.test.mjs.
 
 /** Split text into alternating word / whitespace tokens. */
 export function tokenize(text) {
@@ -67,61 +67,16 @@ export function carryIdentity(prevWords, texts) {
     else if (o.op === 'ins') {
       const prev = ops[k - 1], next = ops[k + 1], prev2 = ops[k - 2];
       const inPlace = prev && prev.op === 'del' && (!prev2 || prev2.op === 'eq') && (!next || next.op === 'eq');
-      out[o.b] = inPlace ? { ...prevWords[prev.a], text: texts[o.b] } : { uid: newUid(), seed: newSeed(), text: texts[o.b] };
+      out[o.b] = inPlace ? { uid: prevWords[prev.a].uid, seed: prevWords[prev.a].seed, text: texts[o.b] } : { uid: newUid(), seed: newSeed(), text: texts[o.b] };
     }
   }
   return out;
 }
 
-export const MARGIN_RUN = 5;
-
-/**
- * Plan Corrections mode: which baseline words are struck out and where, which
- * current words are insertions, and which insertion runs are long enough to
- * move to the margin.
- *   ghostsBefore[i]: baseline words to draw (struck) before current word i
- *   ghostsBefore[words.length]: struck words after the last current word
- *   state[i]: 'eq' | 'ins'
- *   runs: [{start, end, margin}] insertion runs over current word indices
- *
- * An insertion run that begins or ends a paragraph (and replaces nothing) is
- * just new writing, not a correction, so it is drawn as ordinary ink.
- * paraStart[i] / paraEnd[i] say whether word i starts / ends a paragraph.
- */
-export function planDraft(baseline, words, { paraStart = [], paraEnd = [] } = {}) {
-  const ops = diff(baseline.map((w) => w.text), words.map((w) => w.text));
-  const ghostsBefore = Array.from({ length: words.length + 1 }, () => []);
-  const state = new Array(words.length).fill('eq');
-  let pendingDel = [];
-  for (const o of ops) {
-    if (o.op === 'del') pendingDel.push(baseline[o.a]);
-    else {
-      if (o.op === 'ins') state[o.b] = 'ins';
-      if (pendingDel.length) { ghostsBefore[o.b].push(...pendingDel); pendingDel = []; }
-    }
-  }
-  ghostsBefore[words.length].push(...pendingDel);
-  const runs = [];
-  for (let i = 0; i < words.length; i++) {
-    if (state[i] !== 'ins') continue;
-    let j = i;
-    while (j + 1 < words.length && state[j + 1] === 'ins' && ghostsBefore[j + 1].length === 0) j++;
-    const replaces = ghostsBefore[i].length > 0 || ghostsBefore[j + 1].length > 0;
-    if (!replaces && (paraStart[i] || paraEnd[j])) {
-      for (let k = i; k <= j; k++) state[k] = 'eq';
-    } else {
-      runs.push({ start: i, end: j, margin: j - i + 1 >= MARGIN_RUN });
-    }
-    i = j;
-  }
-  return { ghostsBefore, state, runs };
-}
-
 // ---------- keeping the baseline and the trail in step with edits ----------
 
 /**
- * Carry an edit (prevWords -> newWords, matched by uid) into another list of
- * words: the Corrections baseline or the Traces trail.
+ * Carry an edit (prevWords -> newWords, matched by uid) into the Traces trail.
  *   - a word edited in place takes its new text, unless `freeze` (the trail
  *     keeps a word's text as it was written; commitTrail turns the old
  *     version into a trace)
@@ -173,7 +128,7 @@ export function commitTrail(trail, words, busy) {
     if (e.text == null) out.push({ ...e, text: w.text });
     else if (e.text !== w.text) {
       const gen = e.gen || 0;
-      out.push({ uid: `${e.uid}~${gen}`, seed: e.seed, text: e.text, ghost: true });
+      out.push({ uid: `${e.uid}~${gen}`, seed: e.seed, text: e.text, pos: e.pos, ghost: true });
       out.push({ ...e, text: w.text, seed: w.seed, gen: gen + 1, over: true });
     } else out.push(e);
   }
@@ -181,7 +136,7 @@ export function commitTrail(trail, words, busy) {
 }
 
 /**
- * Plan the Traces view from the trail, in the same shape as planDraft:
+ * Plan the Traces view from the trail, as a list of words:
  * ghostsBefore[i] are erased words drawn before current word i, and a word
  * written on top of them has state 'over'.
  */
@@ -194,7 +149,7 @@ export function planTraces(trail, words) {
     const i = idx.get(e.uid);
     if (i === undefined) { if (e.ghost) pending.push(e); continue; }
     const edited = e.text != null && e.text !== words[i].text;
-    if (edited) pending.push({ uid: `${e.uid}~${e.gen || 0}`, seed: e.seed, text: e.text });
+    if (edited) pending.push({ uid: `${e.uid}~${e.gen || 0}`, seed: e.seed, text: e.text, pos: e.pos });
     if (pending.length && (e.over || edited)) state[i] = 'over';
     ghostsBefore[i] = pending;
     pending = [];

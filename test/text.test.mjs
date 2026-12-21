@@ -1,8 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { tokenize, diff, carryIdentity, planDraft, MARGIN_RUN } from '../src/editor/text.js';
+import { tokenize, diff, carryIdentity, rebaseWords, commitTrail, planTraces } from '../src/editor/text.js';
 
 const words = (t) => tokenize(t).filter((x) => x.t === 'w').map((x) => x.s);
+
+const edit = (prev, text) => carryIdentity(prev, words(text));
+const texts = (l) => l.map((e) => (e.ghost ? `[${e.text}]` : e.text));
 
 test('tokenize keeps every character', () => {
   const t = '  Dear Ada,\n\nThank  you. ';
@@ -26,42 +29,6 @@ test('carryIdentity keeps seeds of unchanged words', () => {
   assert.equal(b[4].text, 'jumps');
   assert.ok(!a.some((w) => w.uid === b[4].uid)); // an insertion is a new word
 });
-
-test('planDraft: replacement, inline insertion, deletion', () => {
-  const base = carryIdentity([], words('thank you for the lovely letter and the pears'));
-  const cur = carryIdentity(base, words('thank you for the wonderful letter and pears too'));
-  const plan = planDraft(base, cur);
-  const struck = plan.ghostsBefore.flat().map((w) => w.text);
-  assert.deepEqual(struck, ['lovely', 'the']);
-  assert.equal(plan.ghostsBefore[4][0].text, 'lovely'); // drawn before "wonderful"
-  assert.equal(plan.state[4], 'ins');
-  assert.equal(plan.runs.length, 2);
-});
-
-test('planDraft: long mid-paragraph insertions go to the margin', () => {
-  const base = carryIdentity([], words('the pears look promising'));
-  const extra = Array.from({ length: MARGIN_RUN }, (_, i) => `w${i}`).join(' ');
-  const cur = carryIdentity(base, words(`the pears ${extra} look promising`));
-  const plan = planDraft(base, cur);
-  assert.equal(plan.runs.length, 1);
-  assert.equal(plan.runs[0].margin, true);
-});
-
-test('planDraft: new writing at a paragraph edge is plain ink, not a correction', () => {
-  const base = carryIdentity([], words('one two'));
-  const cur = carryIdentity(base, words('one two three four five six seven'));
-  const n = cur.length;
-  const paraStart = cur.map((_, i) => i === 0);
-  const paraEnd = cur.map((_, i) => i === n - 1);
-  const plan = planDraft(base, cur, { paraStart, paraEnd });
-  assert.equal(plan.runs.length, 0);
-  assert.ok(plan.state.every((s) => s === 'eq'));
-});
-
-import { rebaseWords, commitTrail, planTraces } from '../src/editor/text.js';
-
-const edit = (prev, text) => carryIdentity(prev, words(text));
-const texts = (l) => l.map((e) => (e.ghost ? `[${e.text}]` : e.text));
 
 test('traces: a finished word that is deleted leaves a ghost; the next word is written over it', () => {
   const a = edit([], 'the cat sat');
@@ -101,18 +68,24 @@ test('traces: fixing the word being written leaves nothing; changing a finished 
   assert.equal(plan.state[0], 'over');
 });
 
-test('edits outside a mode are carried into its record without marks', () => {
-  const a = edit([], 'one two three');
-  const b = edit(a, 'one three four');
-  const base = rebaseWords(a.map((w) => ({ ...w })), a, b);
-  assert.deepEqual(texts(base), ['one', 'three', 'four']);
-  assert.equal(planDraft(base, b).runs.length, 0);
+
+test('in-place edits never inherit a cross-out', () => {
+  const a = edit([], 'a lovely day');
+  a[1].struck = true;
+  const b = edit(a, 'a nice day');
+  assert.equal(b[1].struck, undefined);
+  const c = edit(a, 'a lovely day indeed');
+  assert.equal(c[1].struck, true);
 });
 
-test('a correction made in Corrections survives edits made elsewhere', () => {
-  const base = edit([], 'a lovely day');
-  const cur = edit(base, 'a wonderful day');
-  const next = edit(cur, 'a wonderful day indeed');
-  const rebased = rebaseWords(base, cur, next);
-  assert.deepEqual(texts(rebased), ['a', 'lovely', 'day', 'indeed']);
+test('traces keep the position the word was written at', () => {
+  const a = edit([], 'the cat sat');
+  let trail = a.map((w) => ({ ...w, pos: { x: 10, y: 20 } }));
+  const b = edit(a, 'the sat');
+  trail = rebaseWords(trail, a, b, { keepDeleted: true, freeze: true });
+  assert.deepEqual(trail[1].pos, { x: 10, y: 20 });
+  const c = edit(b, 'the sit');
+  trail = rebaseWords(trail, b, c, { keepDeleted: true, freeze: true });
+  trail = commitTrail(trail, c, new Set());
+  assert.deepEqual(trail.find((e) => e.ghost && e.text === 'sat').pos, { x: 10, y: 20 });
 });

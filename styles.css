@@ -59,7 +59,8 @@ main { max-width: 1000px; margin: 28px auto 60px; padding: 0 16px; }
   display: block;
   width: 100%;
   min-height: 640px;
-  padding: 56px 230px 72px 64px; /* right padding is the margin-note column */
+  padding: 56px 64px 72px 112px; /* the margin is on the left, as on ruled paper */
+  position: relative;
   font: 22px/2.6 Georgia, "Times New Roman", serif;
   word-spacing: 5px;
   white-space: pre-wrap;
@@ -91,7 +92,7 @@ main { max-width: 1000px; margin: 28px auto 60px; padding: 0 16px; }
 .linkish { border: none; background: none; padding: 0; color: #3b5bab; text-decoration: underline; cursor: pointer; font-size: 13px; }
 
 @media (max-width: 760px) {
-  #doc { padding: 32px 24px 48px 24px; font-size: 20px; --unit: 24px; }
+  #doc { padding: 32px 20px 48px 52px; font-size: 20px; --unit: 24px; }
 }
 
 dialog { border: none; border-radius: 10px; padding: 0; width: min(760px, 94vw); box-shadow: 0 20px 60px rgba(0,0,0,.3); }
@@ -140,3 +141,14 @@ dialog::backdrop { background: rgba(30, 25, 15, .35); }
 .toggle[aria-pressed="true"]:hover { background: #2b3b6b; }
 .mode-hint { flex-basis: 100%; margin: 0; font-size: 12.5px; color: #5d5647; }
 .controls [hidden] { display: none; }
+#doc .ghost.pinned { position: absolute; margin: 0; white-space: pre; pointer-events: none; }
+#doc [data-struck] { cursor: pointer; }
+#doc .fix { cursor: pointer; user-select: none; }
+.popover {
+  position: absolute; z-index: 4; display: flex; gap: 4px; align-items: center;
+  padding: 5px; background: #fff; border: 1px solid #d8cfbb; border-radius: 8px;
+  box-shadow: 0 6px 20px rgba(60, 50, 30, 0.16);
+}
+.popover[hidden] { display: none; }
+.popover button { font-size: 12.5px; padding: 4px 8px; }
+#fix-input { font: inherit; font-size: 14px; padding: 5px 8px; border: 1px solid #cfc6b2; border-radius: 6px; width: 220px; }

@@ -5,12 +5,9 @@
 import { mulberry32, hashString } from '../ink/placeholder.js';
 import { INS_SCALE, inkSlot } from '../editor/editor.js';
 
-const NOTE_SCALE = 0.6;
-const MARK_SCALE = 0.5;
 
-export function composePage({ doc, getInk, unitPx, asc, marginLeft, marginRight, correction = 'strike' }) {
+export function composePage({ doc, getInk, unitPx, asc, correction = null }) {
   const origin = doc.getBoundingClientRect();
-  const items = [];
   const words = [];
   for (const span of doc.querySelectorAll('.w')) {
     const rect = span.getClientRects()[0];
@@ -29,107 +26,64 @@ export function composePage({ doc, getInk, unitPx, asc, marginLeft, marginRight,
 
   const place = (ink, x, base, scale) =>
     ink.strokes.map((s) => s.map(([u, v]) => [x + u * unitPx * scale, base - v * unitPx * scale]));
-
   const raise = unitPx * 0.95;
-
-  // Deleted words come first, then anything covering them, then the words
-  // written on top, so the layers stack (and animate) in that order.
-  const delRuns = groupRuns(words, (w) => w.state === 'del');
-  const runStart = new Map(); // first deleted word of each run -> run
-  for (const run of delRuns) runStart.set(run[0], run);
   const runEndX = (run) => { const l = run[run.length - 1]; return l.x + (l.ink ? l.ink.advance * unitPx : 20); };
+
+  // Layers, bottom to top (and so in writing order): traces of deleted words
+  // and whatever covers them, which are part of the paper now; then the
+  // writing, with crossed-out words struck through and corrections above.
+  const traces = [], covers = [], writing = [], marks = [];
 
   for (const w of words) {
     if (!w.ink || w.state !== 'del') continue;
-    const kind = correction === 'erase' ? 'trace' : 'word';
-    items.push({ id: w.uid, sig: `${w.ink.key}|del`, kind, deleted: true, strokes: place(w.ink, w.x, w.base, 1) });
+    traces.push({ id: w.uid, sig: `${w.ink.key}|del`, kind: correction === 'erase' ? 'trace' : 'word', deleted: true, strokes: place(w.ink, w.x, w.base, 1) });
   }
-
-  for (const run of delRuns) {
-    const first = run[0];
-    const x0 = first.x - unitPx * 0.08, x1 = runEndX(run) + unitPx * 0.08;
-    if (correction === 'strike') {
-      // one strike-through per run of deleted words on the same line
-      const y = first.base - unitPx * 0.27;
-      items.push({ id: `strike:${first.uid}`, sig: `strike|${run.length}`, kind: 'mark', strokes: [wobblyLine(x0, y + 1.5, x1, y - 1.5, first.uid, unitPx)] });
-    } else if (correction === 'whiteout') {
+  if (correction === 'whiteout') {
+    for (const run of groupRuns(words, (w) => w.state === 'del', unitPx)) {
+      const first = run[0];
+      const x0 = first.x - unitPx * 0.14, x1 = runEndX(run) + unitPx * 0.14;
       // cover every ascender and descender of the deleted words
       let top = 0.8, bottom = 0.15;
       for (const w of run) if (w.ink) { top = Math.max(top, w.ink.bbox.y1); bottom = Math.max(bottom, -w.ink.bbox.y0); }
-      items.push({ id: `patch:${first.uid}`, sig: `patch|${run.length}`, kind: 'patch', deleted: true, strokes: [],
-        fill: blob(x0 - unitPx * 0.06, first.base - (top + 0.12) * unitPx, x1 + unitPx * 0.06, first.base + (bottom + 0.12) * unitPx, first.uid, unitPx) });
+      covers.push({ id: `patch:${first.uid}`, sig: `patch|${run.length}`, kind: 'patch', deleted: true, strokes: [],
+        fill: blob(x0, first.base - (top + 0.12) * unitPx, x1, first.base + (bottom + 0.12) * unitPx, first.uid, unitPx) });
     }
   }
 
-  for (let i = 0; i < words.length; i++) {
-    const w = words[i];
-    if (!w.ink || w.state === 'margin' || w.state === 'del') continue;
-    let x = w.x, base = w.base, scale = 1;
-    if (w.state === 'ins') { scale = INS_SCALE; base = w.base - raise; }
-    if (w.state === 'over') {
-      // the first replacing word starts where the deleted run started
-      let j = i - 1;
-      while (j >= 0 && words[j].state === 'del' && Math.abs(words[j].base - w.base) < 2 && !runStart.has(words[j])) j--;
-      if (j >= 0 && words[j].state === 'del' && runStart.has(words[j]) && Math.abs(words[j].base - w.base) < 2) x = words[j].x;
-    }
-    items.push({ id: w.uid, sig: `${w.ink.key}|${w.state}`, kind: 'word', strokes: place(w.ink, x, base, scale) });
+  for (const w of words) {
+    if (!w.ink || w.state === 'del') continue;
+    const ins = w.state === 'ins';
+    writing.push({ id: w.uid, sig: `${w.ink.key}|${w.state}`, kind: ins ? 'note' : 'word',
+      strokes: place(w.ink, w.x, ins ? w.base - raise : w.base, ins ? INS_SCALE : 1) });
   }
-
-  // caret marks under inline insertions
+  // one strike-through per run of crossed-out words on a line
+  for (const run of groupRuns(words, (w) => w.state === 'struck', unitPx)) {
+    const first = run[0];
+    const x0 = first.x - unitPx * 0.08, x1 = runEndX(run) + unitPx * 0.08;
+    const y = first.base - unitPx * 0.27;
+    marks.push({ id: `strike:${first.uid}`, sig: `strike|${run.length}`, kind: 'mark', strokes: [wobblyLine(x0, y + 1.5, x1, y - 1.5, first.uid, unitPx)] });
+  }
+  // a caret under the start of each correction
   const marked = new Set();
-  for (const run of groupRuns(words, (w) => w.state === 'ins')) {
+  for (const run of groupRuns(words, (w) => w.state === 'ins', unitPx)) {
     const first = run[0];
-    if (marked.has(first.run)) continue; // only at the start of a run that wraps lines
+    if (marked.has(first.run)) continue; // only where a correction starts, not where it wraps
     marked.add(first.run);
-    const prevDel = words[words.indexOf(first) - 1];
-    const x = prevDel && prevDel.state === 'del' && Math.abs(prevDel.base - first.base) < 2 ? first.x - unitPx * 0.15 : first.x - unitPx * 0.12;
-    items.push({ id: `caret:${first.uid}`, sig: 'caret', kind: 'mark', strokes: [caretMark(x, first.base, unitPx)] });
+    marks.push({ id: `caret:${first.uid}`, sig: 'caret', kind: 'mark', strokes: [caretMark(first.x - unitPx * 0.15, first.base, unitPx)] });
   }
-
-  // margin notes for long insertions
-  let n = 0;
-  let noteY = -Infinity;
-  const noteWidth = marginRight - marginLeft;
-  const lineGap = unitPx * 1.2 * NOTE_SCALE + 6;
-  const byRun = new Map();
-  for (const w of words) if (w.state === 'margin') {
-    if (!byRun.has(w.run)) byRun.set(w.run, []);
-    byRun.get(w.run).push(w);
-  }
-  for (const run of byRun.values()) {
-    n++;
-    const first = run[0];
-    const label = String(n);
-    const labelInk = getInk(label + ')', 1);
-    // inline marker: a caret with the note number above it
-    items.push({ id: `mcaret:${first.uid}`, sig: 'caret', kind: 'mark', strokes: [caretMark(first.x - unitPx * 0.05, first.base, unitPx)] });
-    const markInk = getInk(label, 1);
-    if (markInk) items.push({ id: `mlabel:${first.uid}`, sig: markInk.key, kind: 'mark', strokes: place(markInk, first.x - unitPx * 0.12, first.base - raise * 0.75, MARK_SCALE) });
-    // the note itself, wrapped inside the margin column
-    let y = Math.max(first.base, noteY + lineGap);
-    let x = marginLeft;
-    if (labelInk) {
-      items.push({ id: `mnum:${first.uid}`, sig: labelInk.key, kind: 'note', strokes: place(labelInk, x, y, NOTE_SCALE) });
-      x += labelInk.advance * unitPx * NOTE_SCALE + 6;
-    }
-    const indent = x;
-    for (const w of run) {
-      if (!w.ink) continue;
-      const wpx = w.ink.advance * unitPx * NOTE_SCALE;
-      if (x > indent && x + wpx > marginLeft + noteWidth) { x = indent; y += lineGap; }
-      items.push({ id: `note:${w.uid}`, sig: w.ink.key, kind: 'note', strokes: place(w.ink, x, y, NOTE_SCALE) });
-      x += wpx + unitPx * 0.3 * NOTE_SCALE;
-    }
-    noteY = y;
-  }
-  return items;
+  return [...traces, ...covers, ...writing, ...marks];
 }
 
-function groupRuns(words, pred) {
+/** Runs of words matching `pred` that sit next to each other on one line. */
+function groupRuns(words, pred, unitPx = 26) {
   const runs = [];
   let cur = null;
+  const next = (p, w) => {
+    const end = p.x + (p.ink ? p.ink.advance * unitPx * (p.state === 'ins' ? INS_SCALE : 1) : 20);
+    return Math.abs(p.base - w.base) < 2 && w.x > p.x && w.x - end < unitPx * 0.9;
+  };
   for (const w of words) {
-    if (pred(w) && cur && Math.abs(cur[cur.length - 1].base - w.base) < 2) cur.push(w);
+    if (pred(w) && cur && next(cur[cur.length - 1], w)) cur.push(w);
     else if (pred(w)) { cur = [w]; runs.push(cur); }
     else cur = null;
   }

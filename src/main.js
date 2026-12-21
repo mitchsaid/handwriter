@@ -11,14 +11,13 @@ import { createHandPicker } from './ui/hand-picker.js';
 import { drawItemFx } from './render/fx.js';
 import { PENS, PAPERS, penById, paperById } from './render/materials.js';
 
-const STORE = 'handwriter:v1';
+const STORE = 'handwriter:v2';
 
-const SAMPLE_BASELINE =
-  'Dear Ada,\n\nThank you for the lovely letter. I read it twice on the train and laughed both times. ' +
-  'The garden is finally waking up and the pears look promising.\n\nWrite soon,\nJ.';
-const SAMPLE_CURRENT =
-  'Dear Ada,\n\nThank you for the wonderful letter. I read it twice on the train and laughed out loud both times. ' +
-  'The garden is waking up and the pears \u2014 if the frost holds off and the birds behave \u2014 look promising.\n\nWrite soon,\nJ.';
+const SAMPLE =
+  'Dear Ada,\n\nThank you for the lovely letter. I read it twice on the train and laughed out loud both times. ' +
+  'The garden is finally waking up and the pears \u2014 if the frost holds off \u2014 look promising.\n\nWrite soon,\nJ.';
+// crossed out in the sample, with their corrections
+const SAMPLE_CROSS_OUTS = { lovely: 'wonderful', finally: '' };
 
 const params = new URLSearchParams(location.search);
 const wantRenderer = params.get('renderer');
@@ -80,23 +79,20 @@ let metricsCache = { key: '', m: null };
 function metrics() {
   const cs = getComputedStyle(doc);
   const font = editor.fontString();
-  const key = `${font}|${cs.lineHeight}|${cs.paddingTop}|${cs.paddingRight}|${doc.offsetWidth}`;
+  const key = `${font}|${cs.lineHeight}|${cs.paddingTop}|${cs.paddingLeft}|${doc.offsetWidth}`;
   if (metricsCache.key === key) return metricsCache.m;
   const ctx = document.createElement('canvas').getContext('2d');
   ctx.font = font;
   const tm = ctx.measureText('Hg');
   const asc = tm.fontBoundingBoxAscent, desc = tm.fontBoundingBoxDescent;
   const lineH = parseFloat(cs.lineHeight);
-  const padTop = parseFloat(cs.paddingTop), padRight = parseFloat(cs.paddingRight);
+  const padTop = parseFloat(cs.paddingTop), padLeft = parseFloat(cs.paddingLeft);
   const w = doc.offsetWidth;
   const m = {
     asc, desc, lineH,
     firstBase: padTop + (lineH - asc - desc) / 2 + asc,
     unitPx: editor.unitPx(),
-    hasMargin: padRight >= 150,
-    marginRule: w - padRight + 12,
-    marginLeft: w - padRight + 28,
-    marginRight: w - 24,
+    marginRule: padLeft - 22,
   };
   metricsCache = { key, m };
   return m;
@@ -104,7 +100,7 @@ function metrics() {
 
 function compose() {
   const m = metrics();
-  return composePage({ doc, getInk, unitPx: m.unitPx, asc: m.asc, marginLeft: m.marginLeft, marginRight: m.marginRight, correction: editor.deletion });
+  return composePage({ doc, getInk, unitPx: m.unitPx, asc: m.asc, correction: editor.deletion });
 }
 
 let effects = saved?.effects ?? true;
@@ -191,7 +187,7 @@ function paint({ paper, ink, w, h, gpu }) {
     for (let y = m.firstBase + m.desc * 0.35; y < h - 8; y += m.lineH) { paper.moveTo(0, Math.round(y) + 0.5); paper.lineTo(w, Math.round(y) + 0.5); }
     paper.stroke();
   }
-  if (m.hasMargin && surface.margin) {
+  if (surface.margin) {
     paper.strokeStyle = surface.margin;
     paper.beginPath();
     paper.moveTo(Math.round(m.marginRule) + 0.5, 0); paper.lineTo(Math.round(m.marginRule) + 0.5, h);
@@ -292,8 +288,72 @@ for (const btn of document.querySelectorAll('button[data-mode]')) {
   btn.addEventListener('mousedown', (e) => e.preventDefault()); // keep the caret where it is
   btn.addEventListener('click', () => editor.setMode(btn.dataset.mode));
 }
-$('accept').addEventListener('click', () => editor.accept());
-$('discard').addEventListener('click', () => editor.discard());
+
+// ---------- crossing out ----------
+
+const menu = $('struck-menu');
+const fixForm = $('fix-editor');
+const fixInput = $('fix-input');
+let menuUid = null;
+
+/** Put a popover just above a word. */
+function placeAbove(el, span) {
+  const r = span.getBoundingClientRect(), s = stage.getBoundingClientRect();
+  el.hidden = false;
+  el.style.left = `${Math.max(4, Math.min(r.left - s.left - 6, s.width - el.offsetWidth - 4))}px`;
+  el.style.top = `${r.top - s.top - el.offsetHeight - metrics().unitPx * 1.1}px`;
+}
+function closePopovers() { menu.hidden = true; fixForm.hidden = true; menuUid = null; }
+
+function openFixEditor(uid) {
+  menu.hidden = true;
+  menuUid = uid;
+  fixInput.value = editor.fixOf(uid);
+  placeAbove(fixForm, editor.spanForUid(uid));
+  fixInput.focus();
+  fixInput.select();
+}
+function crossOut() {
+  const uid = editor.crossOut();
+  if (uid) openFixEditor(uid);
+}
+$('cross-out').addEventListener('mousedown', (e) => e.preventDefault()); // keep the selection
+$('cross-out').addEventListener('click', crossOut);
+doc.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.code === 'KeyX') { e.preventDefault(); crossOut(); }
+});
+fixForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const uid = menuUid;
+  closePopovers();
+  if (uid) editor.setFix(uid, fixInput.value);
+  doc.focus();
+});
+fixInput.addEventListener('keydown', (e) => { if (e.key === 'Escape') { closePopovers(); doc.focus(); } });
+// a click on a crossed-out word or its correction offers what to do with it
+doc.addEventListener('click', (e) => {
+  const span = e.target.closest?.('[data-struck], [data-owner]');
+  if (!span) return;
+  const uid = span.dataset.owner || span.dataset.uid;
+  menuUid = uid;
+  menu.querySelector('[data-act=accept]').textContent = editor.fixOf(uid) ? 'Accept correction' : 'Delete words';
+  menu.querySelector('[data-act=fix]').textContent = editor.fixOf(uid) ? 'Edit correction' : 'Add correction';
+  placeAbove(menu, span);
+});
+menu.addEventListener('mousedown', (e) => e.preventDefault());
+menu.addEventListener('click', (e) => {
+  const act = e.target.dataset.act, uid = menuUid;
+  if (!act || !uid) return;
+  if (act === 'fix') return openFixEditor(uid);
+  closePopovers();
+  if (act === 'accept') editor.acceptCrossOut(uid);
+  else editor.removeCrossOut(uid);
+});
+document.addEventListener('pointerdown', (e) => {
+  if (!menu.contains(e.target) && !fixForm.contains(e.target) && !e.target.closest?.('[data-struck], [data-owner], #cross-out')) closePopovers();
+});
+$('accept-all').addEventListener('click', () => { closePopovers(); editor.acceptCrossOut(); });
+
 $('reroll').addEventListener('mousedown', (e) => e.preventDefault());
 $('reroll').addEventListener('click', () => {
   const uid = editor.wordUidAtCaret();
@@ -335,7 +395,7 @@ fxBtn.addEventListener('click', () => {
 });
 $('reset').addEventListener('click', () => {
   localStorage.removeItem(STORE);
-  editor.load({ ...sampleState(), mode: 'corrections' });
+  editor.load(sampleState());
   anim.state.clear(); anim.queueEnd = 0;
   host.requestPaint();
 });
@@ -353,20 +413,18 @@ if (canvasOK) {
 
 // What deleting does in each mode, said in one line under the toolbar.
 const MODE_HINTS = {
-  clean: () => 'Clean: deleting removes the writing completely, as in any word processor.',
-  traces: () => pen.pencil
-    ? 'Traces: deleted words are rubbed out but leave a faint smudge, and whatever you write there goes on top. A word leaves a trace once you move on from it.'
-    : 'Traces: deleted words are covered with white-out, and whatever you write there goes on top. A word leaves a trace once you move on from it.',
-  corrections: () => 'Corrections: deleting crosses words out and new words go above with a caret (long ones in the margin). Accept makes them final; Discard takes them back.',
+  clean: () => 'Clean: deleting removes the writing completely. Select words and Cross out to strike them through, with an optional correction above.',
+  traces: () => (pen.pencil
+    ? 'Traces: deleted words are rubbed out but a faint smudge stays on the page, and the text flows over it.'
+    : 'Traces: deleted words are covered with white-out that stays on the page, and the text flows over it.') +
+    ' A word leaves a trace once you move on from it.',
 };
 
 function syncToolbar() {
   for (const btn of document.querySelectorAll('button[data-mode]')) btn.setAttribute('aria-pressed', String(btn.dataset.mode === editor.mode));
   document.body.dataset.mode = editor.mode;
   $('mode-hint').textContent = MODE_HINTS[editor.mode]();
-  const corrections = editor.mode === 'corrections';
-  const pending = editor.pending;
-  for (const id of ['accept', 'discard']) { $(id).hidden = !corrections; $(id).disabled = !pending; }
+  $('accept-all').hidden = !editor.hasCrossOuts;
 }
 
 // ---------- re-roll on hover ----------
@@ -375,13 +433,11 @@ const hoverBtn = $('hover-reroll');
 let hoverUid = null;
 stage.addEventListener('pointermove', (e) => {
   const span = e.target.closest?.('.w');
-  if (!span || span.dataset.state === 'margin') return;
+  if (!span || span.dataset.state === 'ins') return; // corrections keep their ink
   hoverUid = span.dataset.uid;
   const r = span.getBoundingClientRect(), s = stage.getBoundingClientRect();
-  const m = metrics();
-  const raised = span.dataset.state === 'ins' ? m.unitPx * 0.95 : 0;
   hoverBtn.style.left = `${r.right - s.left + 2}px`;
-  hoverBtn.style.top = `${r.top - s.top - raised - 14}px`;
+  hoverBtn.style.top = `${r.top - s.top - 14}px`;
   hoverBtn.hidden = false;
 });
 stage.addEventListener('pointerleave', () => { hoverBtn.hidden = true; });
@@ -407,14 +463,14 @@ async function exportSVG() {
   await new Promise((r) => requestAnimationFrame(r));
   const items = compose();
   // A plotter can't paint white-out or erase: export only what stays on the page.
-  const kept = editor.deletion === 'strike' ? items : items.filter((it) => !it.deleted);
+  const kept = items.filter((it) => !it.deleted);
   const svg = toSVG(kept, { width: doc.offsetWidth, height: doc.offsetHeight, strokeWidth: penWeight(), color: inkColor() });
   window.__lastSVG = svg; // for tests
   if (lastExport) URL.revokeObjectURL(lastExport.url);
   lastExport = { svg, url: URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' })) };
   $('export-preview').src = lastExport.url;
   const strokes = kept.reduce((n, it) => n + it.strokes.length, 0);
-  $('export-stats').textContent = `${strokes} strokes · ${{ clean: 'Clean', traces: 'Traces (painted-over and erased words left out)', corrections: 'With corrections' }[editor.mode]} · ${(svg.length / 1024).toFixed(0)} KB`;
+  $('export-stats').textContent = `${strokes} strokes · ${editor.mode === 'traces' ? 'painted-over and erased words left out' : 'as shown'} · ${(svg.length / 1024).toFixed(0)} KB`;
   const dlg = $('export-dialog');
   if (!dlg.open) dlg.showModal();
 }
@@ -443,9 +499,12 @@ $('export-copy').addEventListener('click', async (e) => {
 
 function sampleState() {
   const texts = (t) => tokenize(t).filter((x) => x.t === 'w').map((x) => x.s);
-  const baseline = carryIdentity([], texts(SAMPLE_BASELINE));
-  const words = carryIdentity(baseline, texts(SAMPLE_CURRENT));
-  return { text: SAMPLE_CURRENT, words, baseline };
+  const words = carryIdentity([], texts(SAMPLE));
+  for (const w of words) if (w.text in SAMPLE_CROSS_OUTS) {
+    w.struck = true;
+    if (SAMPLE_CROSS_OUTS[w.text]) w.fix = SAMPLE_CROSS_OUTS[w.text];
+  }
+  return { text: SAMPLE, words, mode: 'clean' };
 }
 
 function loadSaved() {
@@ -463,6 +522,6 @@ function save() {
 // ---------- boot ----------
 
 if (saved && typeof saved.text === 'string') editor.load(saved);
-else editor.load({ ...sampleState(), mode: 'corrections' });
+else editor.load(sampleState());
 syncToolbar();
 window.handwriter = { editor, pengpt, modelCache, placeholderCache, anim, host, compose, exportSVG, settleInk, get hand() { return hand; } };

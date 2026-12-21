@@ -7,29 +7,36 @@
 // rebuilt, carrying each word's uid and seed across so unchanged words keep
 // exactly the same ink.
 //
-// Three editing modes decide what deleting does:
-//   clean        the writing goes, as in any word processor
-//   traces       the writing goes but leaves a trace: white-out for pen, a
-//                faint smudge for pencil. Anything written there goes on top.
-//                A word leaves a trace once you've moved on from it, so fixing
-//                a typo in the word you're writing leaves nothing.
-//   corrections  nothing goes: deleted words are struck through, new words are
-//                written above with a caret (long ones in the margin) until you
-//                Accept or Discard them.
-// Deleted words stay in the DOM as non-editable "ghost" spans. Each mode keeps
-// its own record (the trail for traces, the baseline for corrections), and
-// edits made in the other modes are carried into it quietly, so marks only
-// ever come from edits made in that mode.
+// Two modes decide what deleting does:
+//   clean   the writing goes, as in any word processor
+//   traces  the writing goes but its trace stays on the page where it was,
+//           as part of the paper: white-out for pen, a faint smudge for
+//           pencil. The text flows back over it, so new writing goes on top.
+//           A word leaves a trace once you've moved on from it, so fixing a
+//           typo in the word you're writing leaves nothing.
+// The trail (traces mode's record of what was written) quietly follows edits
+// made in Clean, so traces only ever come from deletions made in Traces.
+//
+// Crossing out is not a mode but something you do to words: select them and
+// Cross out. They stay in the text, struck through and no longer editable,
+// with an optional correction written small above. Accept swaps the struck
+// words for the correction; Remove un-strikes them.
 
-import { tokenize, carryIdentity, planDraft, planTraces, rebaseWords, commitTrail } from './text.js';
+import { tokenize, carryIdentity, planTraces, rebaseWords, commitTrail } from './text.js';
 
-export const MODES = ['clean', 'traces', 'corrections'];
+export const MODES = ['clean', 'traces'];
 
 const INS_SCALE = 0.72;
 export { INS_SCALE };
 
-/** Which on-screen slot a span's ink belongs to (struck words have their own). */
+/** Which on-screen slot a span's ink belongs to (traces have their own). */
 export const inkSlot = (span) => ('ghost' in span.dataset ? 'g:' : '') + span.dataset.uid;
+
+/** Elements in the editable that aren't part of the text. */
+const outOfText = (el) => 'ghost' in el.dataset || 'trail' in el.dataset || 'fix' in el.dataset;
+
+/** Seeds for the words of a correction, stable per struck word. */
+const fixSeed = (seed, i) => ((seed * 31 + i * 7919 + 17) >>> 0) % 0x7fffffff;
 
 export class Editor {
   constructor(el, { getInk, onChange = () => {}, onLayout = () => {} }) {
@@ -39,12 +46,10 @@ export class Editor {
     this.onLayout = onLayout;
     this.text = '';
     this.words = [];
-    this.baseline = [];
     this.trail = [];
-    this.mode = 'corrections';
+    this.mode = 'clean';
     // How a trace looks: 'whiteout' (pen) or 'erase' (pencil).
     this.traceStyle = 'whiteout';
-    this.runs = [];
     this.wordRanges = [];
     this.composing = false;
     this.history = [];
@@ -67,22 +72,20 @@ export class Editor {
     el.addEventListener('paste', (e) => this.onPaste(e));
     el.addEventListener('copy', (e) => this.onCopy(e, false));
     el.addEventListener('cut', (e) => this.onCopy(e, true));
-    el.addEventListener('blur', () => this.updateRunStates());
+    el.addEventListener('blur', () => this.commit(null));
     document.addEventListener('selectionchange', () => {
-      if (document.activeElement === el && !this.composing) this.updateRunStates();
+      if (document.activeElement === el && !this.composing) this.commit(this.getSelectionOffsets());
     });
   }
 
   // ---------- public API ----------
 
-  load({ text, words, baseline, trail, mode, view }) {
+  load({ text, words, trail, mode }) {
     this.text = text;
     const texts = tokenize(text).filter((t) => t.t === 'w').map((t) => t.s);
     this.words = words && words.length === texts.length ? words.map((w, i) => ({ ...w, text: texts[i] })) : carryIdentity([], texts);
-    this.baseline = baseline ? baseline.map((w) => ({ ...w })) : this.words.map((w) => ({ ...w }));
-    this.trail = trail ? trail.map((w) => ({ ...w })) : this.words.map((w) => ({ ...w }));
-    if (MODES.includes(mode)) this.mode = mode;
-    else if (view) this.mode = view === 'clean' ? 'clean' : 'corrections'; // older saves
+    this.trail = trail ? trail.map((w) => ({ ...w })) : this.words.map((w) => ({ uid: w.uid, seed: w.seed, text: w.text }));
+    this.mode = MODES.includes(mode) ? mode : 'clean';
     this.render(null);
     this.history = [];
     this.hIndex = -1;
@@ -91,7 +94,7 @@ export class Editor {
 
   snapshot() {
     const copy = (l) => l.map((w) => ({ ...w }));
-    return { text: this.text, words: copy(this.words), baseline: copy(this.baseline), trail: copy(this.trail), mode: this.mode };
+    return { text: this.text, words: copy(this.words), trail: copy(this.trail), mode: this.mode };
   }
 
   setMode(mode) {
@@ -109,19 +112,19 @@ export class Editor {
     if (this.mode === 'traces') this.render(this.getSelectionOffsets());
   }
 
-  /** How deleted words are drawn right now. */
+  /** How traces are drawn right now (null in Clean). */
   get deletion() {
-    return this.mode === 'traces' ? this.traceStyle : 'strike';
+    return this.mode === 'traces' ? this.traceStyle : null;
   }
 
-  /** Corrections waiting to be accepted or discarded. */
-  get pending() {
-    return this.baseline.length !== this.words.length || this.baseline.some((w, i) => w.text !== this.words[i]?.text);
+  /** Are there crossed-out words? */
+  get hasCrossOuts() {
+    return this.words.some((w) => w.struck);
   }
 
   /** In Traces, words the caret has left become part of the page for good. */
   commit(sel) {
-    if (this.mode !== 'traces') return false;
+    if (this.mode !== 'traces') return;
     const busy = new Set();
     if (sel && document.activeElement === this.el) {
       for (let i = 0; i < this.wordRanges.length; i++) {
@@ -129,36 +132,108 @@ export class Editor {
         if (sel[1] >= s && sel[1] <= e) busy.add(this.words[i].uid);
       }
     }
-    const next = commitTrail(this.trail, this.words, busy);
-    const changed = next.length !== this.trail.length || next.some((e, i) => e.text !== this.trail[i].text);
-    this.trail = next;
-    return changed;
+    this.trail = commitTrail(this.trail, this.words, busy);
   }
 
-  /** Accept every correction: the current text becomes the new baseline. */
-  accept() {
-    this.baseline = this.words.map((w) => ({ ...w }));
+  // ---------- crossing out ----------
+
+  /** Indices of the words the selection touches (or the word at the caret). */
+  selectedWords() {
+    const sel = this.getSelectionOffsets();
+    if (!sel) return [];
+    const [a, b] = [Math.min(...sel), Math.max(...sel)];
+    const out = [];
+    this.wordRanges.forEach(([s, e], i) => {
+      if (a === b ? a >= s && a <= e : s < b && e > a) out.push(i);
+    });
+    return a === b ? out.slice(0, 1) : out;
+  }
+
+  /** The run of adjacent struck words around word i, as [first, last]. */
+  struckRun(i) {
+    if (!this.words[i]?.struck) return null;
+    let s = i, e = i;
+    while (s > 0 && this.words[s - 1].struck) s--;
+    while (e + 1 < this.words.length && this.words[e + 1].struck) e++;
+    return [s, e];
+  }
+
+  indexOf(uid) { return this.words.findIndex((w) => w.uid === uid); }
+
+  /** Cross out the selected words. Returns the uid that holds the run's correction. */
+  crossOut() {
+    const idx = this.selectedWords();
+    if (!idx.length) return null;
+    for (const i of idx) this.words[i].struck = true;
+    // one correction per run, kept on its last word
+    const [s, e] = this.struckRun(idx[0]);
+    const fixes = [];
+    for (let i = s; i <= e; i++) { if (this.words[i].fix) fixes.push(this.words[i].fix); delete this.words[i].fix; }
+    if (fixes.length) this.words[e].fix = fixes.join(' ');
+    this.changed('crossOut');
+    return this.words[e].uid;
+  }
+
+  /** The correction written above a run of struck words ('' for none). */
+  setFix(uid, fix) {
+    const run = this.struckRun(this.indexOf(uid));
+    if (!run) return;
+    for (let i = run[0]; i <= run[1]; i++) delete this.words[i].fix;
+    fix = fix.trim().replace(/\s+/g, ' ');
+    if (fix) this.words[run[1]].fix = fix;
+    this.changed('fix');
+  }
+
+  fixOf(uid) {
+    const run = this.struckRun(this.indexOf(uid));
+    return run ? this.words[run[1]].fix || '' : '';
+  }
+
+  /** Un-strike a run: the words go back to ordinary writing. */
+  removeCrossOut(uid) {
+    const run = this.struckRun(this.indexOf(uid));
+    if (!run) return;
+    for (let i = run[0]; i <= run[1]; i++) { delete this.words[i].struck; delete this.words[i].fix; }
+    this.changed('uncross');
+  }
+
+  /** Accept a run (or every run): the struck words give way to their correction. */
+  acceptCrossOut(uid = null) {
+    const runs = [];
+    if (uid) { const r = this.struckRun(this.indexOf(uid)); if (r) runs.push(r); }
+    else for (let i = 0; i < this.words.length; i++) { const r = this.struckRun(i); if (r) { runs.push(r); i = r[1]; } }
+    if (!runs.length) return;
+    const toks = tokenize(this.text);
+    const wordTok = [];
+    toks.forEach((t, k) => { if (t.t === 'w') wordTok.push(k); });
+    for (const [s, e] of runs.reverse()) {
+      const fix = this.words[e].fix || '';
+      const a = wordTok[s], b = wordTok[e];
+      if (fix) {
+        toks.splice(a, b - a + 1, { t: 'w', s: fix });
+      } else {
+        // drop the words and one space next to them, never a line break
+        let from = a, to = b;
+        if (toks[to + 1]?.t === 's' && !toks[to + 1].s.includes('\n') && (from === 0 || toks[from - 1].s.includes('\n'))) to++;
+        else if (from > 0 && toks[from - 1].t === 's' && !toks[from - 1].s.includes('\n')) from--;
+        toks.splice(from, to - from + 1);
+      }
+    }
+    const text = toks.map((t) => t.s).join('');
+    this.applyText(text, null, 'accept', { noTrace: true });
+  }
+
+  changed(type) {
     this.render(this.getSelectionOffsets());
-    this.pushHistory('accept', null, true);
-    this.onChange('accept');
+    this.pushHistory(type, this.getSelectionOffsets(), true);
+    this.onChange(type);
   }
 
-  /** Throw away every correction since the baseline. */
-  discard() {
-    const prev = this.words;
-    this.text = rebuildText(this.text, this.baseline);
-    this.words = this.baseline.map((w) => ({ ...w }));
-    this.trail = rebaseWords(this.trail, prev, this.words);
-    this.render(null);
-    this.pushHistory('discard', null, true);
-    this.onChange('discard');
-  }
-
-  /** Redraw one word (current or struck) with a new seed. */
+  /** Redraw one word (current or a trace) with a new seed. */
   reroll(uid) {
     const seed = (Math.random() * 0x7fffffff) | 0;
     let hit = false;
-    for (const list of [this.words, this.baseline, this.trail]) {
+    for (const list of [this.words, this.trail]) {
       for (const w of list) if (w.uid === uid) { w.seed = seed; hit = true; }
     }
     if (!hit) return;
@@ -191,26 +266,8 @@ export class Editor {
       const natural = this.measure(text);
       const n = [...text].length;
       let target = natural;
-      const st = span.dataset.state;
-      if (st === 'margin') target = 0;
-      else if (ink) target = ink.advance * unit * (st === 'ins' ? INS_SCALE : 1);
-      if (st === 'over' && ink) {
-        // the first replacing word is written over the deleted run before it,
-        // so it only needs whatever room the old words didn't leave
-        let covered = 0;
-        for (let g = span.previousElementSibling; g && 'ghost' in g.dataset; g = g.previousElementSibling) {
-          const gi = this.getInk(g.textContent, +g.dataset.seed, inkSlot(g));
-          covered += (gi ? gi.advance * unit : this.measure(g.textContent)) + (parseFloat(getComputedStyle(g).marginRight) || 0);
-        }
-        if (covered) target = Math.max(0, target - covered);
-      }
+      if (ink) target = ink.advance * unit * (span.dataset.state === 'ins' ? INS_SCALE : 1);
       span.style.letterSpacing = n ? `${((target - natural) / n).toFixed(2)}px` : '';
-    }
-    for (const gap of this.el.querySelectorAll('.gap')) {
-      const collapsed = gap.dataset.state === 'margin';
-      const n = gap.textContent.length;
-      gap.style.letterSpacing = collapsed ? `${(-this.measure(gap.textContent) / n).toFixed(2)}px` : '';
-      gap.style.wordSpacing = collapsed ? '0' : '';
     }
     this.onLayout();
   }
@@ -238,7 +295,7 @@ export class Editor {
     return w;
   }
 
-  // ---------- events ----------
+// ---------- events ----------
 
   onBeforeInput(e) {
     const t = e.inputType;
@@ -302,30 +359,42 @@ export class Editor {
     this.applyText(text, sel, type);
   }
 
-  applyText(text, sel, type) {
+  applyText(text, sel, type, { noTrace = false } = {}) {
     const texts = tokenize(text).filter((t) => t.t === 'w').map((t) => t.s);
+    this.pinTrail();
     const prev = this.words;
     this.words = carryIdentity(prev, texts);
     this.text = text;
-    // carry the edit into each mode's record (see the top of the file)
-    const traces = this.mode === 'traces';
-    this.trail = rebaseWords(this.trail, prev, this.words, { keepDeleted: traces, freeze: traces, markOver: traces });
-    if (this.mode !== 'corrections') this.baseline = rebaseWords(this.baseline, prev, this.words);
+    // carry the edit into the trail (see the top of the file)
+    const traces = this.mode === 'traces' && !noTrace;
+    this.trail = rebaseWords(this.trail, prev, this.words, { keepDeleted: traces, freeze: traces });
     this.render(sel);
     this.commit(sel);
     this.pushHistory(type, sel);
     this.onChange('text');
   }
 
+  /**
+   * Note where each written word sits on the page, so that if it is deleted
+   * in Traces its trace stays exactly there.
+   */
+  pinTrail() {
+    if (this.mode !== 'traces') return;
+    const origin = this.el.getBoundingClientRect();
+    const live = new Map(this.words.map((w) => [w.uid, w]));
+    for (const e of this.trail) {
+      const w = live.get(e.uid);
+      if (!w || e.text == null || e.text !== w.text) continue;
+      const r = this.spanForUid(e.uid)?.getClientRects()[0];
+      if (r) e.pos = { x: r.left - origin.left, y: r.top - origin.top };
+    }
+  }
+
   render(sel) {
     const doc = this.el;
     const frag = document.createDocumentFragment();
     const toks = tokenize(this.text);
-    const plan = this.mode === 'corrections' ? planDraft(this.baseline, this.words, paragraphEdges(toks))
-      : this.mode === 'traces' ? planTraces(this.trail, this.words) : null;
-    const runOf = new Array(this.words.length).fill(-1);
-    if (plan) plan.runs.forEach((r, ri) => { for (let i = r.start; i <= r.end; i++) runOf[i] = ri; });
-    this.runs = plan ? plan.runs.map((r) => ({ ...r })) : [];
+    const plan = this.mode === 'traces' ? planTraces(this.trail, this.words) : null;
     this.wordRanges = [];
     let wi = 0, off = 0;
     for (const tok of toks) {
@@ -336,29 +405,19 @@ export class Editor {
         span.className = 'w';
         span.dataset.uid = w.uid;
         span.dataset.seed = w.seed;
-        span.dataset.state = plan ? plan.state[wi] : 'eq';
-        if (runOf[wi] >= 0) span.dataset.run = runOf[wi];
+        span.dataset.state = w.struck ? 'struck' : 'eq';
+        if (w.struck) { span.dataset.struck = ''; span.contentEditable = 'false'; }
         span.textContent = tok.s;
         frag.append(span);
+        if (w.struck && w.fix) frag.append(this.fixSpans(w));
         this.wordRanges[wi] = [off, off + tok.s.length];
         wi++;
       } else {
-        const prevRun = wi > 0 ? runOf[wi - 1] : -1;
-        const nextRun = wi < this.words.length ? runOf[wi] : -2;
-        if (plan && prevRun >= 0 && prevRun === nextRun) {
-          const gap = document.createElement('span');
-          gap.className = 'gap';
-          gap.dataset.run = prevRun;
-          gap.textContent = tok.s;
-          frag.append(gap);
-        } else {
-          frag.append(document.createTextNode(tok.s));
-        }
+        frag.append(document.createTextNode(tok.s));
       }
       off += tok.s.length;
     }
     if (plan) for (const g of plan.ghostsBefore[this.words.length]) frag.append(this.ghost(g));
-    for (const r of this.runs) { r.from = this.wordRanges[r.start][0]; r.to = this.wordRanges[r.end][1]; }
     if (this.text.endsWith('\n') || this.text === '') {
       const br = document.createElement('br');
       br.dataset.trail = '';
@@ -366,8 +425,20 @@ export class Editor {
     }
     doc.replaceChildren(frag);
     if (sel && document.activeElement === doc) this.setSelectionOffsets(sel);
-    this.applyRunStates(sel);
     this.sizeSpans();
+    this.placeGhosts();
+  }
+
+  /** Traces stay where the word was written, whatever the text does now. */
+  placeGhosts() {
+    const origin = this.el.getBoundingClientRect();
+    for (const g of this.el.querySelectorAll('.ghost[data-x]')) {
+      const r = g.getClientRects()[0];
+      if (!r) continue;
+      const dx = +g.dataset.x - (r.left - origin.left), dy = +g.dataset.y - (r.top - origin.top);
+      if (Math.abs(dx) > 0.5) g.style.left = `${parseFloat(g.style.left) + dx}px`;
+      if (Math.abs(dy) > 0.5) g.style.top = `${parseFloat(g.style.top) + dy}px`;
+    }
   }
 
   ghost(w) {
@@ -379,31 +450,35 @@ export class Editor {
     span.dataset.state = 'del';
     span.contentEditable = 'false';
     span.textContent = w.text;
+    if (w.pos) {
+      span.classList.add('pinned');
+      span.dataset.x = w.pos.x;
+      span.dataset.y = w.pos.y;
+      span.style.left = `${w.pos.x}px`;
+      span.style.top = `${w.pos.y}px`;
+    }
     return span;
   }
 
-  /** Margin runs collapse unless the caret is inside them. */
-  applyRunStates(sel) {
-    const focused = document.activeElement === this.el;
-    const at = sel ? sel[1] : -1;
-    // Narrow layouts have no margin column, so long insertions stay inline.
-    const hasMargin = parseFloat(getComputedStyle(this.el).paddingRight) >= 150;
-    let changed = false;
-    this.runs.forEach((r, ri) => {
-      const inside = focused && at >= r.from && at <= r.to;
-      const state = r.margin && hasMargin && !inside ? 'margin' : 'ins';
-      if (r.state === state) return;
-      r.state = state;
-      changed = true;
-      for (const el of this.el.querySelectorAll(`[data-run="${ri}"]`)) el.dataset.state = state;
+  /** The correction above a struck run: small words, out of the text. */
+  fixSpans(w) {
+    const box = document.createElement('span');
+    box.className = 'fix';
+    box.dataset.fix = '';
+    box.contentEditable = 'false';
+    w.fix.split(' ').forEach((t, i) => {
+      if (i) box.append(' ');
+      const s = document.createElement('span');
+      s.className = 'w';
+      s.dataset.uid = `f:${w.uid}:${i}`;
+      s.dataset.seed = fixSeed(w.seed, i);
+      s.dataset.state = 'ins';
+      s.dataset.run = w.uid;
+      s.dataset.owner = w.uid;
+      s.textContent = t;
+      box.append(s);
     });
-    return changed;
-  }
-
-  updateRunStates() {
-    this.commit(this.getSelectionOffsets());
-    if (!this.runs.some((r) => r.margin)) return;
-    if (this.applyRunStates(this.getSelectionOffsets())) this.sizeSpans();
+    return box;
   }
 
   // ---------- history ----------
@@ -424,7 +499,6 @@ export class Editor {
   restore(snap) {
     this.text = snap.text;
     this.words = snap.words.map((w) => ({ ...w }));
-    this.baseline = snap.baseline.map((w) => ({ ...w }));
     this.trail = snap.trail.map((w) => ({ ...w }));
     this.render(snap.sel);
     this.lastPush = { time: 0, type: '' };
@@ -442,7 +516,7 @@ export class Editor {
       for (const c of n.childNodes) {
         if (c.nodeType === 3) out += c.data;
         else if (c.nodeType === 1) {
-          if ('ghost' in c.dataset || 'trail' in c.dataset) continue;
+          if (outOfText(c)) continue;
           if (c.tagName === 'BR') { out += '\n'; continue; }
           const block = c.tagName === 'DIV' || c.tagName === 'P';
           if (block && out && !out.endsWith('\n')) out += '\n';
@@ -464,7 +538,7 @@ export class Editor {
         return;
       }
       if (n.nodeType !== 1) return;
-      if (n !== this.el && ('ghost' in n.dataset || 'trail' in n.dataset)) { if (n === node) found = count; return; }
+      if (n !== this.el && outOfText(n)) { if (n === node) found = count; return; }
       if (n.tagName === 'BR') { if (n === node) found = count; count += 1; return; }
       const kids = n.childNodes;
       for (let i = 0; i < kids.length; i++) {
@@ -487,7 +561,7 @@ export class Editor {
           if (count + c.data.length >= target) { result = { node: c, offset: target - count }; return; }
           count += c.data.length;
         } else if (c.nodeType === 1) {
-          if ('ghost' in c.dataset || 'trail' in c.dataset) continue;
+          if (outOfText(c)) continue;
           if (c.tagName === 'BR') {
             count += 1;
             if (count === target) { result = { node: n, offset: i + 1 }; return; }
@@ -513,26 +587,4 @@ export class Editor {
     const pb = this.pointAt(Math.min(b, this.text.length));
     s.setBaseAndExtent(pa.node, pa.offset, pb.node, pb.offset);
   }
-}
-
-/** For each word token: does it start / end a paragraph (line)? */
-function paragraphEdges(toks) {
-  const paraStart = [], paraEnd = [];
-  let atStart = true;
-  for (let i = 0; i < toks.length; i++) {
-    const t = toks[i];
-    if (t.t === 's') { if (t.s.includes('\n')) atStart = true; continue; }
-    paraStart.push(atStart);
-    atStart = false;
-    const next = toks[i + 1];
-    paraEnd.push(!next || (next.t === 's' && (next.s.includes('\n') || i + 2 >= toks.length)));
-  }
-  return { paraStart, paraEnd };
-}
-
-/** Replace the words of `text` with `words`, keeping the original spacing where possible. */
-function rebuildText(text, words) {
-  const spaces = tokenize(text).filter((t) => t.t === 's').map((t) => t.s);
-  const lead = /^\s/.test(text) ? spaces.shift() : '';
-  return lead + words.map((w, i) => w.text + (i < words.length - 1 ? (spaces[i] ?? ' ') : '')).join('');
 }
