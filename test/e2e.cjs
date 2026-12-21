@@ -164,7 +164,7 @@ const { chromium } = require('playwright');
       assert.equal(await page.locator('#adjust-panel input[type=range]').count(), 4);
       await page.fill('#adj-flow', '0.1');
       await page.dispatchEvent('#adj-flow', 'input');
-      assert.ok(await page.evaluate(() => handwriter.host.pen.flow) < 0.2 || renderer === 'overlay');
+      await page.waitForFunction(() => handwriter.host.pen.flow < 0.2, null, { timeout: 5000 }); // applied at the next paint
       await page.click('#adjust-reset');
       await page.selectOption('#pen', 'pencil');
       assert.equal(await page.locator('#adjust-panel input[type=range]').count(), 2);
