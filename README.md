@@ -120,7 +120,7 @@ uses a grain tile and a blurred under-pass instead.
 *Marker* (broad chisel, soaks in) and *Pencil* (graphite that catches the
 paper's tooth). **Adjust** changes the current pen's flow (dry to wet;
 pressure for pencil), bleed, nib width and, for shaped nibs, nib angle. The
-settings are kept per pen, and Reset goes back to the preset. Pens make
+settings are kept per pen, and Reset goes back to the preset. Choosing a pen writes the page again with it, stroke by stroke. Pens make
 white-out traces; the pencil makes eraser smudges.
 
 **Paper** sets colour, ruling, grain and fibre, which scale the pen's bleed

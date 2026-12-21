@@ -439,11 +439,13 @@ $('reroll').addEventListener('click', () => {
   const uid = editor.wordUidAtCaret();
   if (uid) editor.reroll(uid);
 });
-$('replay').addEventListener('click', () => {
+/** Write the whole page again, stroke by stroke. */
+function rewrite() {
   anim.state.clear();
   anim.queueEnd = 0;
   host.requestPaint();
-});
+}
+$('replay').addEventListener('click', rewrite);
 $('export').addEventListener('click', exportSVG);
 const penSel = $('pen');
 const paperSel = $('paper');
@@ -457,7 +459,7 @@ penSel.addEventListener('change', () => {
   editor.setTraceStyle(pen.trace);
   if (!adjustPanel.hidden) buildAdjust();
   syncToolbar();
-  host.requestPaint();
+  rewrite(); // a new pen writes the page again, so you see it go down in that pen
   save();
 });
 
