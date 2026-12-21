@@ -72,10 +72,48 @@ const { chromium } = require('playwright');
       await page.keyboard.type('Hi', { delay: 10 });
       assert.match(await text(), /Dear Ada,\nHi\n/);
 
-      // clean copy: no ghosts, no correction states
-      await page.click('[data-view=clean]');
-      const clean = await spans();
-      assert.ok(clean.every((s) => s.endsWith('#eq')));
+      // Clean: no ghosts, no correction states, and deleting leaves nothing
+      await page.click('[data-mode=clean]');
+      assert.ok((await spans()).every((s) => s.endsWith('#eq')));
+      await page.keyboard.press('Backspace');
+      await page.keyboard.press('Backspace');
+      assert.ok((await spans()).every((s) => s.endsWith('#eq')));
+      assert.match(await text(), /Dear Ada,\n\n/);
+      assert.equal(await page.isHidden('#accept'), true);
+
+      // Traces: a finished word that's deleted leaves white-out, new writing goes on top
+      await page.click('[data-mode=traces]');
+      await page.keyboard.press('ArrowUp');
+      await page.keyboard.press('End');
+      await page.keyboard.type(' Bob ', { delay: 10 });
+      for (let i = 0; i < 4; i++) await page.keyboard.press('Backspace');
+      let st = await spans();
+      assert.ok(st.some((s) => s.startsWith('Bob#') && s.endsWith('#del')), 'Bob left a trace');
+      await page.keyboard.type(' Al', { delay: 10 });
+      await page.keyboard.press('Backspace');
+      await page.keyboard.type('l', { delay: 10 });
+      st = await spans();
+      assert.equal(st.filter((s) => s.endsWith('#del')).length, 1, 'fixing the word being written leaves nothing');
+      assert.ok(st.some((s) => s.startsWith('Al#') && s.endsWith('#over')), 'written over the white-out');
+      assert.ok(await page.evaluate(() => handwriter.compose().some((i) => i.kind === 'patch')), 'white-out patch');
+      await page.selectOption('#pen', 'pencil');
+      assert.ok(await page.evaluate(() => handwriter.compose().some((i) => i.kind === 'trace')), 'erased pencil trace');
+      assert.match(await page.textContent('#mode-hint'), /smudge/);
+      await page.selectOption('#pen', 'fountain');
+
+      // Corrections: the earlier sample corrections are still there; edits made in other modes aren't marked
+      await page.click('[data-mode=corrections]');
+      st = await spans();
+      assert.equal(st.filter((s) => s.endsWith('#del')).length, 2);
+      assert.ok(st.some((s) => s.startsWith('Al#') && s.endsWith('#eq')));
+      assert.equal(await page.isVisible('#accept'), true);
+
+      // pens and papers
+      for (const p of ['ballpoint', 'fineliner', 'marker', 'fountain']) await page.selectOption('#pen', p);
+      await page.selectOption('#paper', 'recycled');
+      await page.waitForTimeout(50);
+      assert.equal(await page.evaluate(() => handwriter.host.surface.id), 'recycled');
+      await page.selectOption('#paper', 'notebook');
 
       // hand switch re-inks without errors
       // hand picker: open, search, pick with the keyboard
@@ -95,7 +133,6 @@ const { chromium } = require('playwright');
       await page.waitForTimeout(100);
 
       // export
-      await page.click('[data-view=draft]');
       await page.click('#export');
       await page.waitForFunction(() => window.__lastSVG && document.getElementById('export-dialog').open);
       const svg = await page.evaluate(() => window.__lastSVG);
@@ -105,17 +142,11 @@ const { chromium } = require('playwright');
 
       await page.click('#export-dialog button[value=close]');
 
-      // writing tools and effects
+      // effects toggle
       assert.match(await page.evaluate(() => handwriter.host.label), renderer === 'canvas' ? /WebGL/ : /Overlay/);
-      await page.selectOption('#tool', 'whiteout');
-      assert.ok(await page.evaluate(() => handwriter.compose().some((i) => i.kind === 'patch')), 'white-out patch');
-      assert.ok(await page.evaluate(() => document.querySelectorAll('#doc .w[data-state="over"]').length > 0), 'replacement written over');
-      await page.selectOption('#tool', 'pencil');
-      assert.ok(await page.evaluate(() => handwriter.compose().some((i) => i.kind === 'trace')), 'erased pencil trace');
       await page.click('#effects');
       assert.equal(await page.getAttribute('#effects', 'aria-pressed'), 'false');
       await page.click('#effects');
-      await page.selectOption('#tool', 'strike');
       await page.waitForTimeout(100);
 
       // accept corrections: baseline matches, draft shows nothing struck

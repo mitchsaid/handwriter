@@ -57,3 +57,62 @@ test('planDraft: new writing at a paragraph edge is plain ink, not a correction'
   assert.equal(plan.runs.length, 0);
   assert.ok(plan.state.every((s) => s === 'eq'));
 });
+
+import { rebaseWords, commitTrail, planTraces } from '../src/editor/text.js';
+
+const edit = (prev, text) => carryIdentity(prev, words(text));
+const texts = (l) => l.map((e) => (e.ghost ? `[${e.text}]` : e.text));
+
+test('traces: a finished word that is deleted leaves a ghost; the next word is written over it', () => {
+  const a = edit([], 'the cat sat');
+  let trail = a.map((w) => ({ ...w }));
+  const b = edit(a, 'the sat');
+  trail = rebaseWords(trail, a, b, { keepDeleted: true, freeze: true, markOver: true });
+  assert.deepEqual(texts(trail), ['the', '[cat]', 'sat']);
+  let plan = planTraces(trail, b);
+  assert.deepEqual(plan.ghostsBefore[1].map((g) => g.text), ['cat']);
+  assert.equal(plan.state[1], 'eq'); // "sat" was there before: it isn't written over the patch
+  const c = edit(b, 'the dog sat');
+  trail = rebaseWords(trail, b, c, { keepDeleted: true, freeze: true, markOver: true });
+  assert.deepEqual(texts(trail), ['the', '[cat]', null, 'sat']);
+  plan = planTraces(trail, c);
+  assert.equal(plan.state[1], 'over');
+});
+
+test('traces: fixing the word being written leaves nothing; changing a finished word does', () => {
+  const a = edit([], 'the');
+  let trail = a.map((w) => ({ ...w }));
+  const b = edit(a, 'the teh');
+  trail = rebaseWords(trail, a, b, { keepDeleted: true, freeze: true, markOver: true });
+  const c = edit(b, 'the te');
+  trail = rebaseWords(trail, b, c, { keepDeleted: true, freeze: true, markOver: true });
+  const d = edit(c, 'the');
+  trail = rebaseWords(trail, c, d, { keepDeleted: true, freeze: true, markOver: true });
+  assert.deepEqual(texts(trail), ['the']); // never finished, so no trace
+  trail = commitTrail(trail, d, new Set());
+  const e = edit(d, 'tho');
+  trail = rebaseWords(trail, d, e, { keepDeleted: true, freeze: true, markOver: true });
+  let plan = planTraces(trail, e);
+  assert.deepEqual(plan.ghostsBefore[0].map((g) => g.text), ['the']);
+  assert.equal(plan.state[0], 'over');
+  trail = commitTrail(trail, e, new Set());
+  assert.deepEqual(texts(trail), ['[the]', 'tho']);
+  plan = planTraces(trail, e);
+  assert.equal(plan.state[0], 'over');
+});
+
+test('edits outside a mode are carried into its record without marks', () => {
+  const a = edit([], 'one two three');
+  const b = edit(a, 'one three four');
+  const base = rebaseWords(a.map((w) => ({ ...w })), a, b);
+  assert.deepEqual(texts(base), ['one', 'three', 'four']);
+  assert.equal(planDraft(base, b).runs.length, 0);
+});
+
+test('a correction made in Corrections survives edits made elsewhere', () => {
+  const base = edit([], 'a lovely day');
+  const cur = edit(base, 'a wonderful day');
+  const next = edit(cur, 'a wonderful day indeed');
+  const rebased = rebaseWords(base, cur, next);
+  assert.deepEqual(texts(rebased), ['a', 'lovely', 'day', 'indeed']);
+});

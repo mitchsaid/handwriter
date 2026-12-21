@@ -7,12 +7,23 @@
 // rebuilt, carrying each word's uid and seed across so unchanged words keep
 // exactly the same ink.
 //
-// In Draft view, words deleted since the baseline stay in the DOM as
-// non-editable "ghost" spans (drawn struck through), insertions are marked,
-// and long insertion runs collapse into margin notes when the caret leaves
-// them.
+// Three editing modes decide what deleting does:
+//   clean        the writing goes, as in any word processor
+//   traces       the writing goes but leaves a trace: white-out for pen, a
+//                faint smudge for pencil. Anything written there goes on top.
+//                A word leaves a trace once you've moved on from it, so fixing
+//                a typo in the word you're writing leaves nothing.
+//   corrections  nothing goes: deleted words are struck through, new words are
+//                written above with a caret (long ones in the margin) until you
+//                Accept or Discard them.
+// Deleted words stay in the DOM as non-editable "ghost" spans. Each mode keeps
+// its own record (the trail for traces, the baseline for corrections), and
+// edits made in the other modes are carried into it quietly, so marks only
+// ever come from edits made in that mode.
 
-import { tokenize, carryIdentity, planDraft } from './text.js';
+import { tokenize, carryIdentity, planDraft, planTraces, rebaseWords, commitTrail } from './text.js';
+
+export const MODES = ['clean', 'traces', 'corrections'];
 
 const INS_SCALE = 0.72;
 export { INS_SCALE };
@@ -29,11 +40,10 @@ export class Editor {
     this.text = '';
     this.words = [];
     this.baseline = [];
-    this.view = 'draft';
-    // How Draft shows a deletion: struck through, painted over with white-out,
-    // or erased (pencil). With white-out and the eraser, the replacement is
-    // written on top of the old word instead of above it.
-    this.correction = 'strike';
+    this.trail = [];
+    this.mode = 'corrections';
+    // How a trace looks: 'whiteout' (pen) or 'erase' (pencil).
+    this.traceStyle = 'whiteout';
     this.runs = [];
     this.wordRanges = [];
     this.composing = false;
@@ -65,12 +75,14 @@ export class Editor {
 
   // ---------- public API ----------
 
-  load({ text, words, baseline, view }) {
+  load({ text, words, baseline, trail, mode, view }) {
     this.text = text;
     const texts = tokenize(text).filter((t) => t.t === 'w').map((t) => t.s);
     this.words = words && words.length === texts.length ? words.map((w, i) => ({ ...w, text: texts[i] })) : carryIdentity([], texts);
     this.baseline = baseline ? baseline.map((w) => ({ ...w })) : this.words.map((w) => ({ ...w }));
-    if (view) this.view = view;
+    this.trail = trail ? trail.map((w) => ({ ...w })) : this.words.map((w) => ({ ...w }));
+    if (MODES.includes(mode)) this.mode = mode;
+    else if (view) this.mode = view === 'clean' ? 'clean' : 'corrections'; // older saves
     this.render(null);
     this.history = [];
     this.hIndex = -1;
@@ -78,21 +90,49 @@ export class Editor {
   }
 
   snapshot() {
-    return { text: this.text, words: this.words.map((w) => ({ ...w })), baseline: this.baseline.map((w) => ({ ...w })), view: this.view };
+    const copy = (l) => l.map((w) => ({ ...w }));
+    return { text: this.text, words: copy(this.words), baseline: copy(this.baseline), trail: copy(this.trail), mode: this.mode };
   }
 
-  setView(view) {
-    if (view === this.view) return;
+  setMode(mode) {
+    if (mode === this.mode || !MODES.includes(mode)) return;
     const sel = this.getSelectionOffsets();
-    this.view = view;
+    this.commit(sel);
+    this.mode = mode;
     this.render(sel);
-    this.onChange('view');
+    this.onChange('mode');
   }
 
-  setCorrection(mode) {
-    if (mode === this.correction) return;
-    this.correction = mode;
-    this.render(this.getSelectionOffsets());
+  setTraceStyle(style) {
+    if (style === this.traceStyle) return;
+    this.traceStyle = style;
+    if (this.mode === 'traces') this.render(this.getSelectionOffsets());
+  }
+
+  /** How deleted words are drawn right now. */
+  get deletion() {
+    return this.mode === 'traces' ? this.traceStyle : 'strike';
+  }
+
+  /** Corrections waiting to be accepted or discarded. */
+  get pending() {
+    return this.baseline.length !== this.words.length || this.baseline.some((w, i) => w.text !== this.words[i]?.text);
+  }
+
+  /** In Traces, words the caret has left become part of the page for good. */
+  commit(sel) {
+    if (this.mode !== 'traces') return false;
+    const busy = new Set();
+    if (sel && document.activeElement === this.el) {
+      for (let i = 0; i < this.wordRanges.length; i++) {
+        const [s, e] = this.wordRanges[i];
+        if (sel[1] >= s && sel[1] <= e) busy.add(this.words[i].uid);
+      }
+    }
+    const next = commitTrail(this.trail, this.words, busy);
+    const changed = next.length !== this.trail.length || next.some((e, i) => e.text !== this.trail[i].text);
+    this.trail = next;
+    return changed;
   }
 
   /** Accept every correction: the current text becomes the new baseline. */
@@ -105,8 +145,10 @@ export class Editor {
 
   /** Throw away every correction since the baseline. */
   discard() {
+    const prev = this.words;
     this.text = rebuildText(this.text, this.baseline);
     this.words = this.baseline.map((w) => ({ ...w }));
+    this.trail = rebaseWords(this.trail, prev, this.words);
     this.render(null);
     this.pushHistory('discard', null, true);
     this.onChange('discard');
@@ -116,7 +158,7 @@ export class Editor {
   reroll(uid) {
     const seed = (Math.random() * 0x7fffffff) | 0;
     let hit = false;
-    for (const list of [this.words, this.baseline]) {
+    for (const list of [this.words, this.baseline, this.trail]) {
       for (const w of list) if (w.uid === uid) { w.seed = seed; hit = true; }
     }
     if (!hit) return;
@@ -262,9 +304,15 @@ export class Editor {
 
   applyText(text, sel, type) {
     const texts = tokenize(text).filter((t) => t.t === 'w').map((t) => t.s);
-    this.words = carryIdentity(this.words, texts);
+    const prev = this.words;
+    this.words = carryIdentity(prev, texts);
     this.text = text;
+    // carry the edit into each mode's record (see the top of the file)
+    const traces = this.mode === 'traces';
+    this.trail = rebaseWords(this.trail, prev, this.words, { keepDeleted: traces, freeze: traces, markOver: traces });
+    if (this.mode !== 'corrections') this.baseline = rebaseWords(this.baseline, prev, this.words);
     this.render(sel);
+    this.commit(sel);
     this.pushHistory(type, sel);
     this.onChange('text');
   }
@@ -273,18 +321,11 @@ export class Editor {
     const doc = this.el;
     const frag = document.createDocumentFragment();
     const toks = tokenize(this.text);
-    const plan = this.view === 'draft' ? planDraft(this.baseline, this.words, paragraphEdges(toks)) : null;
+    const plan = this.mode === 'corrections' ? planDraft(this.baseline, this.words, paragraphEdges(toks))
+      : this.mode === 'traces' ? planTraces(this.trail, this.words) : null;
     const runOf = new Array(this.words.length).fill(-1);
     if (plan) plan.runs.forEach((r, ri) => { for (let i = r.start; i <= r.end; i++) runOf[i] = ri; });
     this.runs = plan ? plan.runs.map((r) => ({ ...r })) : [];
-    if (plan && this.correction !== 'strike') {
-      // replacements are written over the old words, never in the margin
-      for (const r of this.runs) if (plan.ghostsBefore[r.start].length) {
-        r.over = true;
-        r.margin = false;
-        for (let i = r.start; i <= r.end; i++) plan.state[i] = 'over';
-      }
-    }
     this.wordRanges = [];
     let wi = 0, off = 0;
     for (const tok of toks) {
@@ -349,7 +390,6 @@ export class Editor {
     const hasMargin = parseFloat(getComputedStyle(this.el).paddingRight) >= 150;
     let changed = false;
     this.runs.forEach((r, ri) => {
-      if (r.over) return;
       const inside = focused && at >= r.from && at <= r.to;
       const state = r.margin && hasMargin && !inside ? 'margin' : 'ins';
       if (r.state === state) return;
@@ -361,6 +401,7 @@ export class Editor {
   }
 
   updateRunStates() {
+    this.commit(this.getSelectionOffsets());
     if (!this.runs.some((r) => r.margin)) return;
     if (this.applyRunStates(this.getSelectionOffsets())) this.sizeSpans();
   }
@@ -384,6 +425,7 @@ export class Editor {
     this.text = snap.text;
     this.words = snap.words.map((w) => ({ ...w }));
     this.baseline = snap.baseline.map((w) => ({ ...w }));
+    this.trail = snap.trail.map((w) => ({ ...w }));
     this.render(snap.sel);
     this.lastPush = { time: 0, type: '' };
     this.onChange('history');

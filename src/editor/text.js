@@ -76,7 +76,7 @@ export function carryIdentity(prevWords, texts) {
 export const MARGIN_RUN = 5;
 
 /**
- * Plan the Draft view: which baseline words are struck out and where, which
+ * Plan Corrections mode: which baseline words are struck out and where, which
  * current words are insertions, and which insertion runs are long enough to
  * move to the margin.
  *   ghostsBefore[i]: baseline words to draw (struck) before current word i
@@ -115,4 +115,90 @@ export function planDraft(baseline, words, { paraStart = [], paraEnd = [] } = {}
     i = j;
   }
   return { ghostsBefore, state, runs };
+}
+
+// ---------- keeping the baseline and the trail in step with edits ----------
+
+/**
+ * Carry an edit (prevWords -> newWords, matched by uid) into another list of
+ * words: the Corrections baseline or the Traces trail.
+ *   - a word edited in place takes its new text, unless `freeze` (the trail
+ *     keeps a word's text as it was written; commitTrail turns the old
+ *     version into a trace)
+ *   - a deleted word is dropped, unless `keepDeleted` and it had been
+ *     written (text != null), in which case it stays as a ghost
+ *   - a new word goes in just before the next word that is already there,
+ *     so after any ghosts at that spot; `markOver` flags it as written on top
+ *     of them
+ * Entries the edit didn't touch (struck words, ghosts) stay where they are.
+ */
+export function rebaseWords(list, prevWords, newWords, { keepDeleted = false, freeze = false, markOver = false } = {}) {
+  const before = new Map(prevWords.map((w) => [w.uid, w]));
+  const prev = { has: (uid) => before.has(uid) };
+  const now = new Map(newWords.map((w) => [w.uid, w]));
+  const out = [];
+  for (const e of list) {
+    const w = now.get(e.uid);
+    // only words this edit changed; a word already changed in another mode keeps that mode's version
+    if (w) out.push(freeze || before.get(e.uid)?.text === w.text ? { ...e } : { ...e, text: w.text });
+    else if (prev.has(e.uid)) { if (keepDeleted && e.text != null) out.push({ ...e, ghost: true }); }
+    else out.push({ ...e });
+  }
+  const at = new Map(out.map((e, i) => [e.uid, i]));
+  for (let j = newWords.length - 1; j >= 0; j--) {
+    const w = newWords[j];
+    if (prev.has(w.uid) || at.has(w.uid)) continue;
+    let pos = out.length;
+    for (let k = j + 1; k < newWords.length; k++) if (at.has(newWords[k].uid)) { pos = at.get(newWords[k].uid); break; }
+    const entry = { uid: w.uid, seed: w.seed, text: keepDeleted ? null : w.text };
+    if (markOver && pos > 0 && out[pos - 1].ghost) entry.over = true;
+    out.splice(pos, 0, entry);
+    at.clear();
+    out.forEach((e, i) => at.set(e.uid, i));
+  }
+  return out;
+}
+
+/**
+ * Words you've moved on from become part of the trail: their text is fixed,
+ * and if a fixed word was later changed, its old version becomes a ghost that
+ * the new version is written over. `busy` is the set of uids under the caret.
+ */
+export function commitTrail(trail, words, busy) {
+  const live = new Map(words.map((w) => [w.uid, w]));
+  const out = [];
+  for (const e of trail) {
+    const w = live.get(e.uid);
+    if (!w || busy.has(e.uid)) { out.push(e); continue; }
+    if (e.text == null) out.push({ ...e, text: w.text });
+    else if (e.text !== w.text) {
+      const gen = e.gen || 0;
+      out.push({ uid: `${e.uid}~${gen}`, seed: e.seed, text: e.text, ghost: true });
+      out.push({ ...e, text: w.text, seed: w.seed, gen: gen + 1, over: true });
+    } else out.push(e);
+  }
+  return out;
+}
+
+/**
+ * Plan the Traces view from the trail, in the same shape as planDraft:
+ * ghostsBefore[i] are erased words drawn before current word i, and a word
+ * written on top of them has state 'over'.
+ */
+export function planTraces(trail, words) {
+  const idx = new Map(words.map((w, i) => [w.uid, i]));
+  const ghostsBefore = Array.from({ length: words.length + 1 }, () => []);
+  const state = new Array(words.length).fill('eq');
+  let pending = [];
+  for (const e of trail) {
+    const i = idx.get(e.uid);
+    if (i === undefined) { if (e.ghost) pending.push(e); continue; }
+    const edited = e.text != null && e.text !== words[i].text;
+    if (edited) pending.push({ uid: `${e.uid}~${e.gen || 0}`, seed: e.seed, text: e.text });
+    if (pending.length && (e.over || edited)) state[i] = 'over';
+    ghostsBefore[i] = pending;
+    pending = [];
+  }
+  ghostsBefore[words.length] = pending;
+  return { ghostsBefore, state, runs: [] };
 }

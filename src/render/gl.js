@@ -16,7 +16,9 @@ const FRAG = `#version 300 es
 precision highp float;
 uniform sampler2D uPaper, uInk, uEl;
 uniform vec2 uSize;      // canvas grid pixels
-uniform float uDpr, uFx, uPencil;
+uniform float uDpr, uFx;
+uniform vec4 uPen;       // bleed, tooth, dark edges, pencil (from the pen and the paper)
+uniform vec4 uSurf;      // paper grain, fibre, grain scale, flecks
 uniform vec3 uInkColor;
 in vec2 vUv;
 out vec4 outColor;
@@ -39,11 +41,15 @@ void main() {
   if (uFx < 0.5) {
     col = ink.rgb + paper * (1.0 - ink.a);
   } else {
-    float grain = fbm(px * 0.85);
-    float fibre = fbm(vec2(px.x * 0.12 + px.y * 0.05, px.y * 1.4 - px.x * 0.2));
-    paper *= 1.0 - 0.045 * (grain - 0.5) - 0.03 * (fibre - 0.5);
+    float uPencil = uPen.w;
+    vec2 gp = px * uSurf.z;
+    float grain = fbm(gp * 0.85);
+    float fibre = fbm(vec2(gp.x * 0.12 + gp.y * 0.05, gp.y * 1.4 - gp.x * 0.2));
+    paper *= 1.0 - 0.045 * uSurf.x * (grain - 0.5) - 0.03 * uSurf.y * (fibre - 0.5);
+    // recycled paper: the odd dark fleck
+    paper *= 1.0 - uSurf.w * 0.25 * smoothstep(0.93, 0.97, noise(px * 0.45 + 17.0));
     // bleed: average the ink around this point, wider along the fibres
-    float r = (0.9 + 1.1 * fibre) * uDpr;
+    float r = (0.6 + (0.3 + 1.1 * fibre) * min(uPen.x, 2.5)) * uDpr;
     vec2 texel = 1.0 / uSize;
     float blur = 0.0;
     for (int k = 0; k < 12; k++) {
@@ -55,14 +61,14 @@ void main() {
     }
     blur /= 12.0;
     float a = ink.a;
-    float spread = smoothstep(0.04, 0.7, blur) * (0.3 + 0.45 * fibre) * (1.0 - uPencil);
+    float spread = smoothstep(0.04, 0.7, blur) * (0.3 + 0.45 * fibre) * min(uPen.x, 1.6);
     float alpha = max(a, spread * 0.5);
-    float tooth = mix(0.22, 0.6, uPencil);                                      // graphite skips more
+    float tooth = min(uPen.y, 0.9);                                             // dry tips skip over the grain
     alpha *= 1.0 - tooth * smoothstep(mix(0.58, 0.48, uPencil), 0.78, grain) * (1.0 - 0.6 * a * (1.0 - uPencil));
     vec3 inkCol = a > 0.02 ? ink.rgb / a : uInkColor;
     float dark = 1.0 - dot(inkCol, vec3(0.299, 0.587, 0.114));
     float edge = clamp(a * dark - blur, 0.0, 1.0);
-    inkCol *= 1.0 - 0.3 * edge;                                                // edges dry darker
+    inkCol *= 1.0 - uPen.z * edge;                                                // edges dry darker
     col = mix(paper, inkCol, clamp(alpha, 0.0, 1.0));
     // caret and selection soak into the paper a little too
     el.a *= 0.9 + 0.1 * grain;
@@ -95,7 +101,7 @@ export function createCompositor(canvas) {
   gl.enableVertexAttribArray(loc);
   gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
   const u = (n) => gl.getUniformLocation(prog, n);
-  const U = { paper: u('uPaper'), ink: u('uInk'), el: u('uEl'), size: u('uSize'), dpr: u('uDpr'), fx: u('uFx'), pencil: u('uPencil'), inkColor: u('uInkColor') };
+  const U = { paper: u('uPaper'), ink: u('uInk'), el: u('uEl'), size: u('uSize'), dpr: u('uDpr'), fx: u('uFx'), pen: u('uPen'), surf: u('uSurf'), inkColor: u('uInkColor') };
   const tex = [0, 1, 2].map((i) => {
     const t = gl.createTexture();
     gl.activeTexture(gl.TEXTURE0 + i);
@@ -112,7 +118,7 @@ export function createCompositor(canvas) {
 
   return {
     gl,
-    render({ paper, ink, element, fx, pencil, inkColor, dpr }) {
+    render({ paper, ink, element, fx, pen, surface, inkColor, dpr }) {
       const W = canvas.width, H = canvas.height;
       gl.viewport(0, 0, W, H);
       gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
@@ -128,7 +134,8 @@ export function createCompositor(canvas) {
       gl.uniform2f(U.size, W, H);
       gl.uniform1f(U.dpr, dpr);
       gl.uniform1f(U.fx, fx ? 1 : 0);
-      gl.uniform1f(U.pencil, pencil ? 1 : 0);
+      gl.uniform4f(U.pen, pen.bleed * surface.bleed, pen.tooth * surface.tooth, pen.edge, pen.pencil ? 1 : 0);
+      gl.uniform4f(U.surf, surface.grain, surface.fibre, surface.scale, surface.flecks ? 1 : 0);
       const c = hexToRgb(inkColor);
       gl.uniform3f(U.inkColor, c[0], c[1], c[2]);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);

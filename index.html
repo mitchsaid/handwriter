@@ -4,35 +4,32 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Handwriter: a handwritten word processor (prototype)</title>
-  <meta name="claude:search" content="A word processor whose text is drawn as handwriting on lined paper. Type and edit normally; a Draft view shows edits as hand corrections with strike-throughs, caret insertions and margin notes, and a Clean copy view re-inks changed words. Pages export as SVG pen paths for pen plotters.">
+  <meta name="claude:search" content="A word processor whose text is drawn as handwriting on lined paper. Type and edit normally; three modes decide what deleting does: Clean removes the writing, Traces leaves white-out or rubbed-out pencil, and Corrections crosses words out with caret insertions and margin notes until accepted. Choose the pen (fountain, ballpoint, fineliner, marker, pencil) and paper. Pages export as SVG pen paths for pen plotters.">
   <link rel="stylesheet" href="styles.css">
 </head>
-<body data-view="draft">
+<body data-mode="corrections">
   <header class="bar">
     <div class="brand">
       <strong>Handwriter</strong>
       <span class="muted">prototype · handwriting by <a href="https://github.com/greydanus/pengpt">PenGPT</a>, running on your device</span>
     </div>
     <div class="controls" role="toolbar" aria-label="Document controls">
-      <div class="seg" role="group" aria-label="View">
-        <button type="button" data-view="clean" aria-pressed="false" title="Edits quietly re-ink, as if written perfectly first time">Clean copy</button>
-        <button type="button" data-view="draft" aria-pressed="true" title="Edits look like hand corrections">Draft</button>
+      <div class="seg" role="group" aria-label="What deleting does">
+        <button type="button" data-mode="clean" aria-pressed="false" title="Deleting removes the writing completely">Clean</button>
+        <button type="button" data-mode="traces" aria-pressed="false" title="Deleting leaves white-out (pen) or a rubbed-out smudge (pencil)">Traces</button>
+        <button type="button" data-mode="corrections" aria-pressed="true" title="Deleting crosses out; additions go above or in the margin, until you accept them">Corrections</button>
       </div>
-      <button type="button" id="accept" title="Make the current text the new clean baseline">Accept corrections</button>
-      <button type="button" id="discard" title="Throw away every correction since the baseline">Discard</button>
+      <button type="button" id="accept" title="Make every correction final">Accept</button>
+      <button type="button" id="discard" title="Take back every correction since you last accepted">Discard</button>
       <div id="hand-picker"></div>
+      <label class="hand">Pen <select id="pen" title="What the page is written with"></select></label>
+      <label class="hand">Paper <select id="paper" title="What the page is written on: rougher paper takes more ink and shows more grain"></select></label>
       <button type="button" id="reroll" title="Redraw the word at the caret (Alt+R)">↻ Re-roll word</button>
-      <label class="hand">Writing with
-        <select id="tool" title="What the page is written with, and how deletions look in Draft">
-          <option value="strike">Pen · strike-throughs</option>
-          <option value="whiteout">Pen · white-out</option>
-          <option value="pencil">Pencil · eraser</option>
-        </select>
-      </label>
       <button type="button" id="effects" class="toggle" aria-pressed="true" title="Pen and paper effects: varying line width, ink pooling, blots, bleed and paper grain">Ink effects</button>
       <button type="button" id="replay" title="Write the page again">Replay</button>
       <button type="button" id="export" title="SVG pen paths for AxiDraw-style plotters">Export SVG</button>
     </div>
+    <p id="mode-hint" class="mode-hint" aria-live="polite"></p>
   </header>
 
   <main>

@@ -125,7 +125,7 @@ class CanvasHost {
       const [paper, ink] = this.layerCtx;
       for (const ctx of this.layerCtx) { ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, w, h); }
       animating = this.paint({ paper, ink, w, h, gpu: true });
-      this.gl.render({ paper: this.layers[0], ink: this.layers[1], element: this.doc, fx: this.effects, pencil: this.pencil, inkColor: this.inkColor, dpr });
+      this.gl.render({ paper: this.layers[0], ink: this.layers[1], element: this.doc, fx: this.effects, pen: this.pen, surface: this.surface, inkColor: this.inkColor, dpr });
       // In WebGL the browser can't infer where the element ended up; it is
       // drawn untransformed, so its hit-testing geometry is the identity.
       this.canvas.updateElementGeometry(this.doc, { canvasTransform: new DOMMatrix() });

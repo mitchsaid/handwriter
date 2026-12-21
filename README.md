@@ -2,17 +2,29 @@
 
 A handwritten word processor prototype. You type and edit ordinary text; every
 word is drawn as pen strokes. Editing works the way a word processor does, and
-the page can be shown two ways:
+three modes decide what deleting does (a line under the toolbar says which
+one is on):
 
-- **Clean copy:** edits quietly re-ink the changed words, as if the page had
-  been written perfectly the first time.
-- **Draft:** edits look like hand corrections. Deleted words are struck
-  through, short insertions are written above a caret mark, and long
-  insertions move to the margin as numbered notes once the caret leaves them.
+- **Clean:** deleting removes the writing completely, as in any word
+  processor. Changed words quietly re-ink.
+- **Traces:** deleting removes the word but leaves a trace. A pen leaves
+  white-out, and a pencil leaves a faint rubbed-out smudge. Whatever you write
+  in that spot goes on top. A word leaves a trace once you've moved on from
+  it, so fixing a typo in the word you're writing leaves nothing.
+- **Corrections:** nothing is removed. Deleted words are struck through,
+  short insertions are written above a caret mark, and long insertions move
+  to the margin as numbered notes once the caret leaves them. **Accept**
+  makes them final and **Discard** takes them back.
+
+Each mode keeps its own record (the trail of traces, the corrections
+baseline). Edits made in another mode are carried into it without marks, so
+marks only ever come from edits made in that mode.
 
 The finished page exports as SVG pen paths for AxiDraw-style plotters.
 
-![Draft view](docs/draft-view.png)
+![Corrections mode](docs/draft-view.png)
+
+![Traces mode: "train" painted over with white-out and "bus" written on top](docs/traces-mode.png)
 
 The handwriting comes from [PenGPT](https://github.com/greydanus/pengpt) by
 Sam Greydanus, a 6M-parameter transformer that runs on the user's device in a
@@ -36,8 +48,8 @@ Add `?renderer=overlay` to the URL to force the fallback renderer, and
 
 | Piece | File |
 | --- | --- |
-| Editable text, word spans, undo, Draft markup | `src/editor/editor.js` |
-| Tokenising, word diff, identity tracking, Draft plan | `src/editor/text.js` |
+| Editable text, word spans, undo, modes and their markup | `src/editor/editor.js` |
+| Tokenising, word diff, identity tracking, Corrections and Traces plans | `src/editor/text.js` |
 | Ink cache keyed by word, hand and seed | `src/ink/cache.js` |
 | PenGPT ink backend (worker + request queue) | `src/ink/pengpt-worker.js`, `src/ink/pengpt.js` |
 | PenGPT model code, vendored unchanged (Apache-2.0) | `vendor/pengpt/` |
@@ -92,27 +104,32 @@ paper grain and fibres, bleeds the ink along the fibres and darkens its
 edges, and puts the caret and selection through the same paper. The overlay
 fallback uses a grain tile and a blurred under-pass instead.
 
-**Writing with** picks one of three tools:
-- *Pen · strike-throughs*: the default.
-- *Pen · white-out*: Draft paints over deletions with correction fluid, and
-  writes the replacement on top of the dried patch.
-- *Pencil · eraser*: graphite strokes that catch the paper's tooth. Erased
-  words leave a faint smudge, and the replacement is written over it.
+**Pen** (`src/render/materials.js`) sets how the line behaves and how the ink
+meets the paper: *Fountain pen* (varying width, pools, blots, bleed, darker
+drying edges), *Ballpoint* (thin and even, skips over grain), *Fineliner*
+(uniform and crisp), *Marker* (broad, soaks in) and *Pencil* (graphite that
+catches the paper's tooth). Pens make white-out traces; the pencil makes
+eraser smudges.
+
+**Paper** sets colour, ruling, grain and fibre, which scale the pen's bleed
+and skipping: *Notebook*, *Smooth (coated)* (barely bleeds), *Cotton letter
+paper*, *Recycled* (feathers a lot, with flecks) and *Rough watercolour*
+(heavy tooth).
 
 Plotter export leaves out white-out and erased words, which a pen can't draw.
 
 **Re-roll.** Hover a word and press ↻, or press Alt+R, to redraw an illegible
 word with a new seed. The new seed sticks to that word.
 
-**Draft markup.** The Draft view diffs the current words against a baseline
-(**Accept corrections** makes the current text the new baseline, and
+**Corrections markup.** Corrections mode diffs the current words against a baseline
+(**Accept** makes the current text the new baseline, and
 **Discard** goes back to it). Words that have been deleted stay in the DOM as
 non-editable spans so they keep their place in the line. New writing at the
 start or end of a paragraph is ordinary ink, not a correction.
 
 **Export.** **Export SVG** opens a preview with Download and Copy buttons (Copy is there because some embedded viewers block downloads). The file has one unfilled `<path>` per stroke, in writing order, inside a
 single Inkscape layer, with the page sized in millimetres. The export includes
-whichever view is showing (Draft exports the corrections), but not the paper
+whichever mode is on (Corrections exports the corrections), but not the paper
 rules.
 
 ## Ground rules

@@ -9,6 +9,7 @@ import { composePage, drawItem, Animator } from './render/compose.js';
 import { toSVG } from './export/svg.js';
 import { createHandPicker } from './ui/hand-picker.js';
 import { drawItemFx } from './render/fx.js';
+import { PENS, PAPERS, penById, paperById } from './render/materials.js';
 
 const STORE = 'handwriter:v1';
 
@@ -103,20 +104,15 @@ function metrics() {
 
 function compose() {
   const m = metrics();
-  return composePage({ doc, getInk, unitPx: m.unitPx, asc: m.asc, marginLeft: m.marginLeft, marginRight: m.marginRight, correction: editor.correction });
+  return composePage({ doc, getInk, unitPx: m.unitPx, asc: m.asc, marginLeft: m.marginLeft, marginRight: m.marginRight, correction: editor.deletion });
 }
 
 let effects = saved?.effects ?? true;
-// What the page is written with, and so how deletions look in Draft.
-const TOOLS = {
-  strike: { pencil: false, correction: 'strike' },
-  whiteout: { pencil: false, correction: 'whiteout' },
-  pencil: { pencil: true, correction: 'erase' },
-};
-let tool = TOOLS[saved?.tool] ? saved.tool : 'strike';
-const GRAPHITE = '#3e3f45';
-const inkColor = () => (TOOLS[tool].pencil ? GRAPHITE : hand.color);
-const penWeight = () => (TOOLS[tool].pencil ? hand.weight * 0.85 : hand.weight);
+// What the page is written with and on. The pen also sets how a trace looks.
+let pen = penById(saved?.pen ?? (saved?.tool === 'pencil' ? 'pencil' : 'fountain'));
+let surface = paperById(saved?.paper);
+const inkColor = () => pen.color;
+const penWeight = () => hand.weight * pen.weight;
 let graphite = null;
 
 /** Grainy graphite: a noise tile used as the stroke style for pencil. */
@@ -151,12 +147,14 @@ function drawPatch(ctx, item, t) {
   ctx.fill(p);
   ctx.restore();
 }
-let grain = null;
+let grain = null, grainFor = null;
 let bleedCanvas = null;
 
 /** A tile of paper grain for renderers without the WebGL pass. */
 function grainPattern(ctx) {
-  if (grain) return grain;
+  if (grain && grainFor === surface) return grain;
+  grainFor = surface;
+  const amt = Math.min(2, surface.grain);
   const c = document.createElement('canvas');
   c.width = c.height = 192;
   const g = c.getContext('2d');
@@ -165,11 +163,11 @@ function grainPattern(ctx) {
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
   for (let i = 0; i < img.data.length; i += 4) {
     const v = 120 + rnd() * 70;
-    img.data[i] = v; img.data[i + 1] = v * 0.97; img.data[i + 2] = v * 0.9; img.data[i + 3] = 10 + rnd() * 14;
+    img.data[i] = v; img.data[i + 1] = v * 0.97; img.data[i + 2] = v * 0.9; img.data[i + 3] = (10 + rnd() * 14) * amt;
   }
   g.putImageData(img, 0, 0);
   // a few fibres
-  g.strokeStyle = 'rgba(120, 100, 70, 0.05)';
+  g.strokeStyle = `rgba(120, 100, 70, ${0.05 * Math.min(2, surface.fibre)})`;
   for (let k = 0; k < 40; k++) {
     const x = rnd() * 192, y = rnd() * 192, a = (rnd() - 0.5) * 0.6;
     g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * 30, y + Math.sin(a) * 30); g.stroke();
@@ -182,23 +180,26 @@ function paint({ paper, ink, w, h, gpu }) {
   const m = metrics();
   host.effects = effects;
   // paper
-  paper.fillStyle = '#fbf8f1';
+  host.surface = surface;
+  paper.fillStyle = surface.color;
   paper.fillRect(0, 0, w, h);
   if (effects && !gpu) { paper.fillStyle = grainPattern(paper); paper.fillRect(0, 0, w, h); }
   paper.lineWidth = 1;
-  paper.strokeStyle = 'rgba(70, 110, 170, 0.16)';
-  paper.beginPath();
-  for (let y = m.firstBase + m.desc * 0.35; y < h - 8; y += m.lineH) { paper.moveTo(0, Math.round(y) + 0.5); paper.lineTo(w, Math.round(y) + 0.5); }
-  paper.stroke();
-  if (m.hasMargin) {
-    paper.strokeStyle = 'rgba(200, 80, 80, 0.28)';
+  if (surface.lines) {
+    paper.strokeStyle = surface.lines;
+    paper.beginPath();
+    for (let y = m.firstBase + m.desc * 0.35; y < h - 8; y += m.lineH) { paper.moveTo(0, Math.round(y) + 0.5); paper.lineTo(w, Math.round(y) + 0.5); }
+    paper.stroke();
+  }
+  if (m.hasMargin && surface.margin) {
+    paper.strokeStyle = surface.margin;
     paper.beginPath();
     paper.moveTo(Math.round(m.marginRule) + 0.5, 0); paper.lineTo(Math.round(m.marginRule) + 0.5, h);
     paper.stroke();
   }
   // ink
-  const pencil = TOOLS[tool].pencil;
-  host.pencil = pencil;
+  const pencil = !!pen.pencil;
+  host.pen = pen;
   host.inkColor = inkColor();
   ink.strokeStyle = pencil && effects ? graphitePattern(ink) : inkColor();
   ink.fillStyle = ink.strokeStyle;
@@ -214,7 +215,8 @@ function paint({ paper, ink, w, h, gpu }) {
   });
   const weightOf = (item) => (item.kind === 'note' ? penWeight() * 0.8 : penWeight());
   let target = ink;
-  if (effects && !gpu) {
+  const bleed = Math.min(1.6, pen.bleed * surface.bleed);
+  if (effects && !gpu && bleed > 0.02) {
     // Simple bleed for renderers without the WebGL pass: draw the ink once
     // offscreen, then lay a faint blurred copy under the sharp one.
     const W = ink.canvas.width, H = ink.canvas.height;
@@ -229,17 +231,17 @@ function paint({ paper, ink, w, h, gpu }) {
   items.forEach((item, i) => {
     if (item.fill) return drawPatch(target, item, progress[i]);
     const trace = item.kind === 'trace'; // erased pencil: a faint smudge stays
-    if (trace) { target.save(); target.globalAlpha = 0.17; }
+    if (trace) { target.save(); target.globalAlpha = 0.22; }
     const wgt = weightOf(item) * (trace ? 1.5 : 1);
-    if (effects) drawItemFx(target, item, progress[i], wgt, { pencil });
+    if (effects) drawItemFx(target, item, progress[i], wgt, pen);
     else { target.lineWidth = wgt; drawItem(target, item, progress[i]); }
     if (trace) target.restore();
   });
   if (target !== ink) {
     ink.save();
     ink.setTransform(1, 0, 0, 1, 0, 0);
-    ink.globalAlpha = 0.45;
-    ink.filter = `blur(${(window.devicePixelRatio || 1) * 0.9}px)`;
+    ink.globalAlpha = 0.45 * Math.min(1.3, bleed);
+    ink.filter = `blur(${(window.devicePixelRatio || 1) * (0.5 + 0.5 * bleed)}px)`;
     ink.drawImage(bleedCanvas, 0, 0);
     ink.filter = 'none';
     ink.globalAlpha = 1;
@@ -286,8 +288,9 @@ function modelStatus(st) {
 if (!pengpt) modelStatus({ state: 'failed', error: 'turned off' });
 else modelStatus({ state: 'loading' });
 
-for (const btn of document.querySelectorAll('[data-view]')) {
-  btn.addEventListener('click', () => editor.setView(btn.dataset.view));
+for (const btn of document.querySelectorAll('button[data-mode]')) {
+  btn.addEventListener('mousedown', (e) => e.preventDefault()); // keep the caret where it is
+  btn.addEventListener('click', () => editor.setMode(btn.dataset.mode));
 }
 $('accept').addEventListener('click', () => editor.accept());
 $('discard').addEventListener('click', () => editor.discard());
@@ -302,12 +305,22 @@ $('replay').addEventListener('click', () => {
   host.requestPaint();
 });
 $('export').addEventListener('click', exportSVG);
-const toolSel = $('tool');
-toolSel.value = tool;
-editor.setCorrection(TOOLS[tool].correction);
-toolSel.addEventListener('change', () => {
-  tool = toolSel.value;
-  editor.setCorrection(TOOLS[tool].correction);
+const penSel = $('pen');
+const paperSel = $('paper');
+penSel.append(...PENS.map((p) => new Option(p.name, p.id)));
+paperSel.append(...PAPERS.map((p) => new Option(p.name, p.id)));
+penSel.value = pen.id;
+paperSel.value = surface.id;
+editor.setTraceStyle(pen.trace);
+penSel.addEventListener('change', () => {
+  pen = penById(penSel.value);
+  editor.setTraceStyle(pen.trace);
+  syncToolbar();
+  host.requestPaint();
+  save();
+});
+paperSel.addEventListener('change', () => {
+  surface = paperById(paperSel.value);
   host.requestPaint();
   save();
 });
@@ -322,7 +335,7 @@ fxBtn.addEventListener('click', () => {
 });
 $('reset').addEventListener('click', () => {
   localStorage.removeItem(STORE);
-  editor.load({ ...sampleState(), view: 'draft' });
+  editor.load({ ...sampleState(), mode: 'corrections' });
   anim.state.clear(); anim.queueEnd = 0;
   host.requestPaint();
 });
@@ -338,12 +351,22 @@ if (canvasOK) {
   switchLink.textContent = rendererKind === 'canvas' ? 'Try fallback' : 'Use HTML-in-Canvas';
 } else switchLink.remove();
 
+// What deleting does in each mode, said in one line under the toolbar.
+const MODE_HINTS = {
+  clean: () => 'Clean: deleting removes the writing completely, as in any word processor.',
+  traces: () => pen.pencil
+    ? 'Traces: deleted words are rubbed out but leave a faint smudge, and whatever you write there goes on top. A word leaves a trace once you move on from it.'
+    : 'Traces: deleted words are covered with white-out, and whatever you write there goes on top. A word leaves a trace once you move on from it.',
+  corrections: () => 'Corrections: deleting crosses words out and new words go above with a caret (long ones in the margin). Accept makes them final; Discard takes them back.',
+};
+
 function syncToolbar() {
-  for (const btn of document.querySelectorAll('[data-view]')) btn.setAttribute('aria-pressed', String(btn.dataset.view === editor.view));
-  document.body.dataset.view = editor.view;
-  const changes = editor.baseline.length !== editor.words.length || editor.baseline.some((w, i) => w.text !== editor.words[i]?.text);
-  $('accept').disabled = !changes;
-  $('discard').disabled = !changes;
+  for (const btn of document.querySelectorAll('button[data-mode]')) btn.setAttribute('aria-pressed', String(btn.dataset.mode === editor.mode));
+  document.body.dataset.mode = editor.mode;
+  $('mode-hint').textContent = MODE_HINTS[editor.mode]();
+  const corrections = editor.mode === 'corrections';
+  const pending = editor.pending;
+  for (const id of ['accept', 'discard']) { $(id).hidden = !corrections; $(id).disabled = !pending; }
 }
 
 // ---------- re-roll on hover ----------
@@ -384,14 +407,14 @@ async function exportSVG() {
   await new Promise((r) => requestAnimationFrame(r));
   const items = compose();
   // A plotter can't paint white-out or erase: export only what stays on the page.
-  const kept = editor.correction === 'strike' ? items : items.filter((it) => !it.deleted);
+  const kept = editor.deletion === 'strike' ? items : items.filter((it) => !it.deleted);
   const svg = toSVG(kept, { width: doc.offsetWidth, height: doc.offsetHeight, strokeWidth: penWeight(), color: inkColor() });
   window.__lastSVG = svg; // for tests
   if (lastExport) URL.revokeObjectURL(lastExport.url);
   lastExport = { svg, url: URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' })) };
   $('export-preview').src = lastExport.url;
   const strokes = kept.reduce((n, it) => n + it.strokes.length, 0);
-  $('export-stats').textContent = `${strokes} strokes · ${editor.view === 'draft' ? 'Draft view, with corrections' : 'Clean copy'} · ${(svg.length / 1024).toFixed(0)} KB`;
+  $('export-stats').textContent = `${strokes} strokes · ${{ clean: 'Clean', traces: 'Traces (painted-over and erased words left out)', corrections: 'With corrections' }[editor.mode]} · ${(svg.length / 1024).toFixed(0)} KB`;
   const dlg = $('export-dialog');
   if (!dlg.open) dlg.showModal();
 }
@@ -400,7 +423,7 @@ $('export-download').addEventListener('click', () => {
   if (!lastExport) return;
   const a = document.createElement('a');
   a.href = lastExport.url;
-  a.download = `handwriter-${editor.view}.svg`;
+  a.download = `handwriter-${editor.mode}.svg`;
   document.body.append(a);
   a.click();
   a.remove();
@@ -433,13 +456,13 @@ let saveTimer = 0;
 function save() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
-    try { localStorage.setItem(STORE, JSON.stringify({ ...editor.snapshot(), hand: hand.id, effects, tool })); } catch {}
+    try { localStorage.setItem(STORE, JSON.stringify({ ...editor.snapshot(), hand: hand.id, effects, pen: pen.id, paper: surface.id })); } catch {}
   }, 300);
 }
 
 // ---------- boot ----------
 
 if (saved && typeof saved.text === 'string') editor.load(saved);
-else editor.load({ ...sampleState(), view: 'draft' });
+else editor.load({ ...sampleState(), mode: 'corrections' });
 syncToolbar();
 window.handwriter = { editor, pengpt, modelCache, placeholderCache, anim, host, compose, exportSVG, settleInk, get hand() { return hand; } };
