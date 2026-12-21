@@ -1,0 +1,12 @@
+{
+  "name": "handwriter",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A handwritten word processor prototype: HTML-in-Canvas editing with per-word ink, Clean copy and Draft views, and SVG export for pen plotters.",
+  "type": "module",
+  "scripts": {
+    "start": "node scripts/serve.mjs",
+    "test": "node --test test/*.test.mjs",
+    "e2e": "node test/e2e.cjs"
+  }
+}

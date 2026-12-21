@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Handwriter: a handwritten word processor (prototype)</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body data-view="draft">
+  <header class="bar">
+    <div class="brand">
+      <strong>Handwriter</strong>
+      <span class="muted">prototype · placeholder strokes until PenGPT runs in the browser</span>
+    </div>
+    <div class="controls" role="toolbar" aria-label="Document controls">
+      <div class="seg" role="group" aria-label="View">
+        <button type="button" data-view="clean" aria-pressed="false" title="Edits quietly re-ink, as if written perfectly first time">Clean copy</button>
+        <button type="button" data-view="draft" aria-pressed="true" title="Edits look like hand corrections">Draft</button>
+      </div>
+      <button type="button" id="accept" title="Make the current text the new clean baseline">Accept corrections</button>
+      <button type="button" id="discard" title="Throw away every correction since the baseline">Discard</button>
+      <label class="hand">Hand <select id="hand"></select></label>
+      <button type="button" id="reroll" title="Redraw the word at the caret (Alt+R)">↻ Re-roll word</button>
+      <button type="button" id="replay" title="Write the page again">Replay</button>
+      <button type="button" id="export" title="SVG pen paths for AxiDraw-style plotters">Export SVG</button>
+    </div>
+  </header>
+
+  <main>
+    <div id="stage" class="stage">
+      <button type="button" id="hover-reroll" class="hover-reroll" hidden title="Re-roll this word">↻</button>
+    </div>
+    <p class="hint">
+      Type anywhere on the page. In <b>Draft</b>, deletions are struck through, short insertions go above a caret,
+      and long insertions move to the margin once the caret leaves them. Hover a word and press ↻ (or Alt+R) to redraw it.
+      Renderer: <span id="renderer" class="badge"></span> <a id="switch-renderer" href="#"></a>
+      · <button type="button" id="reset" class="linkish">Reset sample</button>
+    </p>
+  </main>
+
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>

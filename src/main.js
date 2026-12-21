@@ -1,0 +1,234 @@
+import { HANDS, handById } from './hands.js';
+import { InkCache } from './ink/cache.js';
+import { placeholderBackend } from './ink/placeholder.js';
+import { Editor } from './editor/editor.js';
+import { tokenize, carryIdentity } from './editor/text.js';
+import { createHost, supportsHtmlInCanvas } from './render/hosts.js';
+import { composePage, drawItem, Animator } from './render/compose.js';
+import { toSVG } from './export/svg.js';
+
+const STORE = 'handwriter:v1';
+
+const SAMPLE_BASELINE =
+  'Dear Ada,\n\nThank you for the lovely letter. I read it twice on the train and laughed both times. ' +
+  'The garden is finally waking up and the pears look promising.\n\nWrite soon,\nJ.';
+const SAMPLE_CURRENT =
+  'Dear Ada,\n\nThank you for the wonderful letter. I read it twice on the train and laughed out loud both times. ' +
+  'The garden is waking up and the pears \u2014 if the frost holds off and the birds behave \u2014 look promising.\n\nWrite soon,\nJ.';
+
+const params = new URLSearchParams(location.search);
+const wantRenderer = params.get('renderer');
+const canvasOK = supportsHtmlInCanvas();
+const rendererKind = wantRenderer === 'overlay' || !canvasOK ? 'overlay' : 'canvas';
+
+const saved = loadSaved();
+let hand = handById(saved?.hand);
+
+const stage = document.getElementById('stage');
+const doc = document.createElement('div');
+doc.id = 'doc';
+doc.setAttribute('aria-label', 'Handwritten document');
+
+let layoutQueued = false;
+const cache = new InkCache(placeholderBackend, {
+  onReady: () => {
+    if (layoutQueued) return;
+    layoutQueued = true;
+    requestAnimationFrame(() => { layoutQueued = false; editor.sizeSpans(); });
+  },
+});
+const getInk = (text, seed) => cache.get(text, hand, seed);
+const anim = new Animator();
+if (matchMedia('(prefers-reduced-motion: reduce)').matches) anim.enabled = false;
+
+let host = null;
+const editor = new Editor(doc, {
+  getInk,
+  onLayout: () => host && host.requestPaint(),
+  onChange: () => { save(); syncToolbar(); },
+});
+host = createHost(rendererKind, stage, doc, paint);
+
+// ---------- painting ----------
+
+let metricsCache = { key: '', m: null };
+function metrics() {
+  const cs = getComputedStyle(doc);
+  const font = editor.fontString();
+  const key = `${font}|${cs.lineHeight}|${cs.paddingTop}|${cs.paddingRight}|${doc.offsetWidth}`;
+  if (metricsCache.key === key) return metricsCache.m;
+  const ctx = document.createElement('canvas').getContext('2d');
+  ctx.font = font;
+  const tm = ctx.measureText('Hg');
+  const asc = tm.fontBoundingBoxAscent, desc = tm.fontBoundingBoxDescent;
+  const lineH = parseFloat(cs.lineHeight);
+  const padTop = parseFloat(cs.paddingTop), padRight = parseFloat(cs.paddingRight);
+  const w = doc.offsetWidth;
+  const m = {
+    asc, desc, lineH,
+    firstBase: padTop + (lineH - asc - desc) / 2 + asc,
+    unitPx: editor.unitPx(),
+    hasMargin: padRight >= 150,
+    marginRule: w - padRight + 12,
+    marginLeft: w - padRight + 28,
+    marginRight: w - 24,
+  };
+  metricsCache = { key, m };
+  return m;
+}
+
+function compose() {
+  const m = metrics();
+  return composePage({ doc, getInk, unitPx: m.unitPx, asc: m.asc, marginLeft: m.marginLeft, marginRight: m.marginRight });
+}
+
+function paint(ctx, w, h) {
+  const m = metrics();
+  // paper
+  ctx.fillStyle = '#fbf8f1';
+  ctx.fillRect(0, 0, w, h);
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = 'rgba(70, 110, 170, 0.16)';
+  ctx.beginPath();
+  for (let y = m.firstBase + m.desc * 0.35; y < h - 8; y += m.lineH) { ctx.moveTo(0, Math.round(y) + 0.5); ctx.lineTo(w, Math.round(y) + 0.5); }
+  ctx.stroke();
+  if (m.hasMargin) {
+    ctx.strokeStyle = 'rgba(200, 80, 80, 0.28)';
+    ctx.beginPath();
+    ctx.moveTo(Math.round(m.marginRule) + 0.5, 0); ctx.lineTo(Math.round(m.marginRule) + 0.5, h);
+    ctx.stroke();
+  }
+  // ink
+  ctx.strokeStyle = hand.color;
+  ctx.lineWidth = hand.weight;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  const now = performance.now();
+  let animating = false;
+  for (const item of compose()) {
+    const t = anim.progress(item, now);
+    if (t < 1) animating = true;
+    ctx.lineWidth = item.kind === 'note' ? hand.weight * 0.8 : hand.weight;
+    drawItem(ctx, item, t);
+  }
+  return animating;
+}
+
+// ---------- toolbar ----------
+
+const $ = (id) => document.getElementById(id);
+const handSel = $('hand');
+for (const h of HANDS) handSel.append(new Option(h.name, h.id));
+handSel.value = hand.id;
+handSel.addEventListener('change', () => {
+  hand = handById(handSel.value);
+  editor.sizeSpans();
+  save();
+});
+
+for (const btn of document.querySelectorAll('[data-view]')) {
+  btn.addEventListener('click', () => editor.setView(btn.dataset.view));
+}
+$('accept').addEventListener('click', () => editor.accept());
+$('discard').addEventListener('click', () => editor.discard());
+$('reroll').addEventListener('mousedown', (e) => e.preventDefault());
+$('reroll').addEventListener('click', () => {
+  const uid = editor.wordUidAtCaret();
+  if (uid) editor.reroll(uid);
+});
+$('replay').addEventListener('click', () => {
+  anim.state.clear();
+  anim.queueEnd = 0;
+  host.requestPaint();
+});
+$('export').addEventListener('click', exportSVG);
+$('reset').addEventListener('click', () => {
+  localStorage.removeItem(STORE);
+  editor.load({ ...sampleState(), view: 'draft' });
+  anim.state.clear(); anim.queueEnd = 0;
+  host.requestPaint();
+});
+
+const badge = $('renderer');
+badge.textContent = host.label;
+badge.title = canvasOK
+  ? 'This browser supports HTML-in-Canvas. Add ?renderer=overlay to the URL to try the fallback.'
+  : 'HTML-in-Canvas is not available in this browser (Chrome/Edge 157+). Using the overlay fallback.';
+const switchLink = $('switch-renderer');
+if (canvasOK) {
+  switchLink.href = rendererKind === 'canvas' ? '?renderer=overlay' : '?';
+  switchLink.textContent = rendererKind === 'canvas' ? 'Try fallback' : 'Use HTML-in-Canvas';
+} else switchLink.remove();
+
+function syncToolbar() {
+  for (const btn of document.querySelectorAll('[data-view]')) btn.setAttribute('aria-pressed', String(btn.dataset.view === editor.view));
+  document.body.dataset.view = editor.view;
+  const changes = editor.baseline.length !== editor.words.length || editor.baseline.some((w, i) => w.text !== editor.words[i]?.text);
+  $('accept').disabled = !changes;
+  $('discard').disabled = !changes;
+}
+
+// ---------- re-roll on hover ----------
+
+const hoverBtn = $('hover-reroll');
+let hoverUid = null;
+stage.addEventListener('pointermove', (e) => {
+  const span = e.target.closest?.('.w');
+  if (!span || span.dataset.state === 'margin') return;
+  hoverUid = span.dataset.uid;
+  const r = span.getBoundingClientRect(), s = stage.getBoundingClientRect();
+  const m = metrics();
+  const raised = span.dataset.state === 'ins' ? m.unitPx * 0.95 : 0;
+  hoverBtn.style.left = `${r.right - s.left + 2}px`;
+  hoverBtn.style.top = `${r.top - s.top - raised - 14}px`;
+  hoverBtn.hidden = false;
+});
+stage.addEventListener('pointerleave', () => { hoverBtn.hidden = true; });
+hoverBtn.addEventListener('mousedown', (e) => e.preventDefault());
+hoverBtn.addEventListener('click', () => { if (hoverUid) editor.reroll(hoverUid); });
+
+// ---------- export ----------
+
+async function exportSVG() {
+  await cache.settle();
+  editor.sizeSpans();
+  await new Promise((r) => requestAnimationFrame(r));
+  const items = compose();
+  const svg = toSVG(items, { width: doc.offsetWidth, height: doc.offsetHeight, strokeWidth: hand.weight, color: hand.color });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+  a.download = `handwriter-${editor.view}.svg`;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  window.__lastSVG = svg; // for tests
+}
+
+// ---------- persistence ----------
+
+function sampleState() {
+  const texts = (t) => tokenize(t).filter((x) => x.t === 'w').map((x) => x.s);
+  const baseline = carryIdentity([], texts(SAMPLE_BASELINE));
+  const words = carryIdentity(baseline, texts(SAMPLE_CURRENT));
+  return { text: SAMPLE_CURRENT, words, baseline };
+}
+
+function loadSaved() {
+  try { return JSON.parse(localStorage.getItem(STORE) || 'null'); } catch { return null; }
+}
+
+let saveTimer = 0;
+function save() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    try { localStorage.setItem(STORE, JSON.stringify({ ...editor.snapshot(), hand: hand.id })); } catch {}
+  }, 300);
+}
+
+// ---------- boot ----------
+
+if (saved && typeof saved.text === 'string') editor.load(saved);
+else editor.load({ ...sampleState(), view: 'draft' });
+syncToolbar();
+window.handwriter = { editor, cache, anim, host, compose, exportSVG, get hand() { return hand; } };

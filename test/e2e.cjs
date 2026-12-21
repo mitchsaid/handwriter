@@ -1,0 +1,100 @@
+// Browser smoke test for both renderers. Needs Playwright with Chromium:
+//   node test/e2e.cjs
+const assert = require('node:assert/strict');
+const { chromium } = require('playwright');
+
+(async () => {
+  const { serve } = await import('../scripts/serve.mjs');
+  const port = 8790 + Math.floor(Math.random() * 100);
+  const server = await serve(port);
+  const browser = await chromium.launch();
+  let failed = false;
+  for (const renderer of ['canvas', 'overlay']) {
+    const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
+    const errors = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    try {
+      await page.goto(`http://localhost:${port}/${renderer === 'overlay' ? '?renderer=overlay' : ''}`);
+      await page.waitForFunction(() => window.handwriter);
+      await page.evaluate(() => { localStorage.clear(); handwriter.anim.enabled = false; handwriter.anim.finishAll(); });
+      assert.equal(await page.evaluate(() => handwriter.host.kind), renderer);
+
+      const spans = () => page.evaluate(() => [...document.querySelectorAll('#doc .w')].map((s) => `${s.textContent}#${s.dataset.seed}#${s.dataset.state}`));
+      const text = () => page.evaluate(() => handwriter.editor.text);
+
+      // sample draft: two struck words, a margin note, inline insertions
+      const start = await spans();
+      assert.equal(start.filter((s) => s.endsWith('#del')).length, 2);
+      assert.ok(start.some((s) => s.endsWith('#margin')));
+      assert.ok(start.some((s) => s.endsWith('#ins')));
+
+      // typing keeps every other word's ink
+      const box = await page.evaluate(() => {
+        const r = [...document.querySelectorAll('#doc .w')].find((s) => s.textContent === 'promising.').getBoundingClientRect();
+        return { x: r.right - 2, y: r.top + r.height / 2 };
+      });
+      await page.mouse.click(box.x, box.y);
+      await page.keyboard.press('End');
+      await page.keyboard.type(' See you soon.', { delay: 10 });
+      const after = await spans();
+      for (const s of start.filter((s) => !s.endsWith('#margin'))) assert.ok(after.includes(s), `ink changed for ${s}`);
+      assert.match(await text(), /promising\. See you soon\.\n/);
+
+      // backspaces coalesce into one undo step
+      for (let i = 0; i < 5; i++) await page.keyboard.press('Backspace');
+      await page.keyboard.press('Control+z');
+      assert.match(await text(), /See you soon\.\n/);
+
+      // margin note expands while the caret is inside it, collapses when it leaves
+      const marginWord = await page.evaluate(() => {
+        const r = [...document.querySelectorAll('#doc .w')].find((s) => s.textContent === 'Dear').getBoundingClientRect();
+        return { x: r.left + 5, y: r.top + r.height / 2 };
+      });
+      await page.mouse.click(marginWord.x, marginWord.y);
+      assert.ok((await spans()).some((s) => s.endsWith('#margin')));
+
+      // re-roll changes exactly one word
+      const before = await spans();
+      await page.keyboard.press('Alt+KeyR');
+      const rolled = await spans();
+      assert.equal(before.filter((s, i) => s !== rolled[i]).length, 1);
+
+      // Enter inserts a newline into the text
+      await page.keyboard.press('End');
+      await page.keyboard.press('Enter');
+      await page.keyboard.type('Hi', { delay: 10 });
+      assert.match(await text(), /Dear Ada,\nHi\n/);
+
+      // clean copy: no ghosts, no correction states
+      await page.click('[data-view=clean]');
+      const clean = await spans();
+      assert.ok(clean.every((s) => s.endsWith('#eq')));
+
+      // hand switch re-inks without errors
+      await page.selectOption('#hand', 'scrawl');
+      await page.waitForTimeout(100);
+
+      // export
+      await page.click('[data-view=draft]');
+      await page.evaluate(() => handwriter.exportSVG());
+      const svg = await page.evaluate(() => window.__lastSVG);
+      assert.ok((svg.match(/<path /g) || []).length > 200);
+      assert.match(svg, /data-kind="mark"/);
+      assert.match(svg, /data-kind="note"/);
+
+      // accept corrections: baseline matches, draft shows nothing struck
+      await page.click('#accept');
+      assert.ok((await spans()).every((s) => s.endsWith('#eq')));
+
+      assert.deepEqual(errors, []);
+      console.log(`ok - ${renderer}`);
+    } catch (e) {
+      failed = true;
+      console.error(`not ok - ${renderer}\n`, e, errors);
+    }
+    await page.close();
+  }
+  await browser.close();
+  server.close();
+  process.exit(failed ? 1 : 0);
+})();
