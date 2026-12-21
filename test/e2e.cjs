@@ -78,10 +78,19 @@ const { chromium } = require('playwright');
       assert.ok(clean.every((s) => s.endsWith('#eq')));
 
       // hand switch re-inks without errors
-      await page.selectOption('#hand', 'dbsuf');
+      // hand picker: open, search, pick with the keyboard
+      await page.click('.hp-trigger');
+      await page.fill('.hp-search', 'neat');
+      await page.keyboard.press('ArrowDown');
+      await page.keyboard.press('Enter');
+      assert.equal(await page.evaluate(() => handwriter.hand.id), 'dbsuf');
       if (renderer === 'canvas') {
-        await page.click('#another');
-        assert.match(await page.evaluate(() => handwriter.hand.id), /^pg:/);
+        await page.click('.hp-trigger');
+        assert.ok(await page.locator('.hp-row').count() > 1000, 'all PenGPT hands listed');
+        await page.waitForFunction(() => document.querySelectorAll('.hp-row.inked').length >= 3, null, { timeout: 30000 });
+        await page.click('.hp-random');
+        assert.ok(await page.evaluate(() => handwriter.hand.writer.length > 0));
+        assert.ok(await page.locator('.hp-panel').isHidden());
       }
       await page.waitForTimeout(100);
 

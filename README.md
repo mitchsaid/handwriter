@@ -47,6 +47,7 @@ Add `?renderer=overlay` to the URL to force the fallback renderer, and
 | Strokes in page coordinates, animation | `src/render/compose.js` |
 | HTML-in-Canvas host and overlay fallback | `src/render/hosts.js` |
 | SVG plotter export | `src/export/svg.js` |
+| Hand picker (font-menu style) | `src/ui/hand-picker.js` |
 
 **The text is the source of truth.** It lives in a `contenteditable` with one
 `<span>` per word. The font glyphs are transparent, so the browser still
@@ -72,6 +73,12 @@ draws the paper and the ink, then `drawElementImage` draws the editor itself,
 which shows only the caret and the selection. In other browsers a plain canvas
 sits under the transparent editor. Both paths share the same editor, ink and
 export.
+
+**Picking a hand** works like picking a font. The menu writes each hand's
+name in that hand: 16 featured hands with names of our own, then all 1,192
+of PenGPT's hands, written as "Handwriting" next to their ids. Previews are
+generated only for rows on screen, and only after the document's own words.
+The menu has search, keyboard navigation and a Surprise me button.
 
 **Re-roll.** Hover a word and press ↻, or press Alt+R, to redraw an illegible
 word with a new seed. The new seed sticks to that word.

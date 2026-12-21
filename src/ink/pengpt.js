@@ -3,7 +3,8 @@
 //
 // Generation is one word at a time. Requests are served newest first, so the
 // word being typed is inked before older ones, and requests nobody has asked
-// for again in a while (a word that was typed past) are dropped.
+// for again in a while (a word that was typed past) are dropped. Document
+// words (priority 1) go before hand-picker previews (priority 0).
 
 const STALE_MS = 4000;
 
@@ -20,11 +21,11 @@ export function createPenGPT({ url, onStatus = () => {} }) {
     writers: [],
     simd: false,
 
-    generate(word, hand, seed, key) {
+    generate(word, hand, seed, key, priority = 1) {
       return new Promise((resolve, reject) => {
         jobs.set(key, {
           msg: { type: 'write', word, writer: hand.writer, anchor: hand.anchors?.[0] || '', seed, temperature: hand.temperature ?? 0.25 },
-          resolve, reject, stamp: performance.now(),
+          resolve, reject, stamp: performance.now(), priority,
         });
         pump();
       });
@@ -43,7 +44,7 @@ export function createPenGPT({ url, onStatus = () => {} }) {
     let best = null, bestKey = null;
     for (const [key, job] of jobs) {
       if (now - job.stamp > STALE_MS) { jobs.delete(key); job.reject(new Error('stale')); continue; }
-      if (!best || job.stamp > best.stamp) { best = job; bestKey = key; }
+      if (!best || job.priority > best.priority || (job.priority === best.priority && job.stamp > best.stamp)) { best = job; bestKey = key; }
     }
     if (!best) return;
     jobs.delete(bestKey);

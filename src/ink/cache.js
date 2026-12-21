@@ -15,7 +15,7 @@ export class InkCache {
   }
 
   /** Returns cached ink synchronously, or null and starts generating it. */
-  get(word, hand, seed) {
+  get(word, hand, seed, { priority = 1 } = {}) {
     const key = inkKey(word, hand.id, seed);
     const hit = this.map.get(key);
     if (hit) {
@@ -27,7 +27,7 @@ export class InkCache {
     if (this.pending.has(key)) {
       this.backend.touch?.(key);
     } else {
-      const p = this.backend.generate(word, hand, seed, key).then(
+      const p = this.backend.generate(word, hand, seed, key, priority).then(
         (ink) => {
           this.pending.delete(key);
           ink.key = key;

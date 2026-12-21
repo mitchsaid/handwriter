@@ -22,15 +22,30 @@ const hand = (id, name, extra = {}) => ({
   ...PLACEHOLDER, id, name, writer: id, anchors: ['the'], temperature: 0.25, ...extra,
 });
 
+// Featured hands, picked from PenGPT's 1,192 for legibility and range. The
+// names are ours; PenGPT knows them only by id.
 export const HANDS = [
-  hand('sam', 'Cursive', { slant: 0.25, color: '#1d2b53', weight: 1.5 }),
-  hand('dbsuf', 'Neat print', { slant: 0.02, color: '#1b2d4f' }),
-  hand('o7z6p', 'Casual print', { slant: 0.05, color: '#23283d' }),
-  hand('vy68o', 'Rounded', { slant: 0.1, color: '#2a1f4a' }),
+  hand('sam', 'Cursive', { slant: 0.25, weight: 1.5 }),
+  hand('dbsuf', 'Neat Print', { slant: 0.02 }),
+  hand('o7z6p', 'Casual Print', { slant: 0.05 }),
+  hand('vy68o', 'Rounded', { slant: 0.1 }),
+  hand('jn0as', 'Flowing', { slant: 0.2 }),
+  hand('40msd', 'Schoolbook', { slant: 0.1 }),
+  hand('vbxr5', 'Clean Sans', { slant: 0 }),
+  hand('feqcq', 'Slanted Script', { slant: 0.3 }),
+  hand('m5bs3', 'Bold Loops', { slant: 0.2, weight: 1.7 }),
+  hand('1orw6', 'Upright Print', { slant: 0 }),
+  hand('c3eo2', 'Generous', { slant: 0.1 }),
+  hand('slc6v', 'Draftsman', { slant: 0 }),
+  hand('ynjn4', 'Spaced Print', { slant: 0.05 }),
+  hand('6oq1r', 'Ledger', { slant: 0.05 }),
+  hand('gqipw', 'Journal', { slant: 0.15 }),
+  hand('x4xl0', 'Letter', { slant: 0.2 }),
 ];
 
 /** Any of PenGPT's hands, by writer id. */
-export const writerHand = (writer) => hand(`pg:${writer}`, `Hand ${writer}`, { writer });
+export const writerHand = (writer) =>
+  HANDS.find((h) => h.writer === writer) || hand(`pg:${writer}`, `Hand ${writer}`, { writer });
 
 export const handById = (id) =>
   HANDS.find((h) => h.id === id) || (typeof id === 'string' && id.startsWith('pg:') ? writerHand(id.slice(3)) : HANDS[0]);

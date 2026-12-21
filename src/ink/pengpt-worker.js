@@ -41,7 +41,7 @@ async function download(url) {
     // Some hosts can't serve .npz files. scripts/weights-module.mjs makes
     // <weights>.js, the same bytes as a base64 module, for those hosts.
     try {
-      const { default: b64 } = await import(`${url}.js`);
+      const { default: b64 } = await import(String(url).replace(/(\?|$)/, '.js$1'));
       const bin = atob(b64), out = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
       return out.buffer;

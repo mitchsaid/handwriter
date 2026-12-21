@@ -7,6 +7,7 @@ import { tokenize, carryIdentity } from './editor/text.js';
 import { createHost, supportsHtmlInCanvas } from './render/hosts.js';
 import { composePage, drawItem, Animator } from './render/compose.js';
 import { toSVG } from './export/svg.js';
+import { createHandPicker } from './ui/hand-picker.js';
 
 const STORE = 'handwriter:v1';
 
@@ -34,7 +35,7 @@ let layoutQueued = false;
 const relayout = () => {
   if (layoutQueued) return;
   layoutQueued = true;
-  requestAnimationFrame(() => { layoutQueued = false; editor.sizeSpans(); });
+  requestAnimationFrame(() => { layoutQueued = false; editor.sizeSpans(); picker?.update(); });
 };
 
 // Ink comes from PenGPT once its weights are loaded; placeholder strokes stand
@@ -139,30 +140,27 @@ function paint(ctx, w, h) {
 // ---------- toolbar ----------
 
 const $ = (id) => document.getElementById(id);
-const handSel = $('hand');
-function fillHands() {
-  handSel.replaceChildren(...HANDS.map((h) => new Option(h.name, h.id)));
-  if (!HANDS.some((h) => h.id === hand.id)) handSel.append(new Option(hand.name, hand.id));
-  handSel.value = hand.id;
-}
+let picker = null;
 function setHand(h) {
   hand = h;
-  fillHands();
   editor.sizeSpans();
+  picker.update();
   save();
 }
-fillHands();
-handSel.addEventListener('change', () => setHand(handById(handSel.value)));
-$('another').addEventListener('click', () => {
-  if (!modelReady()) return;
-  const ws = pengpt.writers;
-  setHand(writerHand(ws[Math.floor(Math.random() * ws.length)]));
+picker = createHandPicker({
+  root: $('hand-picker'),
+  featured: HANDS,
+  getWriters: () => (modelReady() ? pengpt.writers : []),
+  handFor: writerHand,
+  previewInk: (text, h, seed) => (modelReady() ? modelCache.get(text, h, seed, { priority: 0 }) : null),
+  onPick: setHand,
+  getHand: () => hand,
 });
+picker.update();
 
 function modelStatus(st) {
   const el = $('model-status');
   document.body.dataset.model = st.state;
-  $('another').disabled = st.state !== 'ready';
   if (st.state === 'loading') {
     el.textContent = st.total ? `Loading PenGPT handwriting model… ${Math.round((100 * st.got) / st.total)}%` : 'Loading PenGPT handwriting model…';
   } else if (st.state === 'ready') {
