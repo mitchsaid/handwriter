@@ -59,9 +59,16 @@ export const newSeed = () => (Math.random() * 0x7fffffff) | 0;
 export function carryIdentity(prevWords, texts) {
   const ops = diff(prevWords.map((w) => w.text), texts);
   const out = new Array(texts.length);
-  for (const o of ops) {
+  // A word edited in place (one word out, one word in) keeps its identity,
+  // so its old ink can stay on screen until the new ink is ready.
+  for (let k = 0; k < ops.length; k++) {
+    const o = ops[k];
     if (o.op === 'eq') out[o.b] = { ...prevWords[o.a], text: texts[o.b] };
-    else if (o.op === 'ins') out[o.b] = { uid: newUid(), seed: newSeed(), text: texts[o.b] };
+    else if (o.op === 'ins') {
+      const prev = ops[k - 1], next = ops[k + 1], prev2 = ops[k - 2];
+      const inPlace = prev && prev.op === 'del' && (!prev2 || prev2.op === 'eq') && (!next || next.op === 'eq');
+      out[o.b] = inPlace ? { ...prevWords[prev.a], text: texts[o.b] } : { uid: newUid(), seed: newSeed(), text: texts[o.b] };
+    }
   }
   return out;
 }

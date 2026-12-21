@@ -14,9 +14,10 @@ The finished page exports as SVG pen paths for AxiDraw-style plotters.
 
 ![Draft view](docs/draft-view.png)
 
-> **Status:** the ink comes from a placeholder stroke generator. PenGPT
-> (Sam Greydanus) will replace it once the model runs in the browser; see
-> [Next steps](#next-steps).
+The handwriting comes from [PenGPT](https://github.com/greydanus/pengpt) by
+Sam Greydanus, a 6M-parameter transformer that runs on the user's device in a
+Web Worker. It uses PenGPT's own browser port and WebAssembly kernel, and
+no server is involved.
 
 ## Run it
 
@@ -28,7 +29,8 @@ npm test             # unit tests (Node 22+)
 npm run e2e          # browser test of both renderers (needs Playwright + Chromium)
 ```
 
-Add `?renderer=overlay` to the URL to force the fallback renderer.
+Add `?renderer=overlay` to the URL to force the fallback renderer, and
+`?ink=placeholder` to skip the model and use placeholder strokes.
 
 ## How it works
 
@@ -37,6 +39,9 @@ Add `?renderer=overlay` to the URL to force the fallback renderer.
 | Editable text, word spans, undo, Draft markup | `src/editor/editor.js` |
 | Tokenising, word diff, identity tracking, Draft plan | `src/editor/text.js` |
 | Ink cache keyed by word, hand and seed | `src/ink/cache.js` |
+| PenGPT ink backend (worker + request queue) | `src/ink/pengpt-worker.js`, `src/ink/pengpt.js` |
+| PenGPT model code, vendored unchanged (Apache-2.0) | `vendor/pengpt/` |
+| PenGPT handwriting weights (5.8 MB) | `weights/hand.npz` |
 | Placeholder ink backend | `src/ink/placeholder.js`, `src/ink/glyphs.js` |
 | Hands (style anchors and placeholder parameters) | `src/hands.js` |
 | Strokes in page coordinates, animation | `src/render/compose.js` |
@@ -49,9 +54,15 @@ provides the caret, selection, IME, copy and paste, and accessibility. After
 each edit the text is re-read and the spans rebuilt. A word diff carries each
 unchanged word's id and seed across, so only edited words get new ink.
 
-**Ink is cached per word** under `(word, hand, seed)`. Every word is
-conditioned on the hand's fixed style words (`anchors` in `src/hands.js`),
-never on its neighbours, so an edit can't change the words around it. Each
+**Ink is cached per word** under `(word, hand, seed)`. A hand is one of
+PenGPT's 1,192 learned writers. Each word is written as "the <word>", with
+the strokes of the fixed anchor word "the" given and then thrown away. The
+anchor is never a neighbouring word, so an edit can't change the words around
+it. Each word gets its own seed (temperature 0.25), so repeated words aren't
+identical, and re-roll draws a new seed. Words go to the model one at a time,
+newest first, so the word being typed is inked first. Until a word's new ink
+arrives, its old ink stays on screen. Placeholder strokes stand in while the
+weights download, and stay in use if the model can't start. Each
 span's `letter-spacing` is set so its box matches its ink width. The DOM then
 handles line wrapping, and the caret lands where the ink is.
 
@@ -80,17 +91,17 @@ rules.
 
 - Custom hands may only come from samples the user writes themselves. There is
   no way to import a hand from a photo, and no signature mode.
-- PenGPT's license must be checked before anything built on it goes public.
+- PenGPT's code and weights are Apache-2.0. The license and attribution live
+  in `vendor/pengpt/`.
 
 ## Next steps
 
-1. **PenGPT in the browser.** Export the handwriting model to ONNX Runtime Web
-   or transformers.js, and add a backend with the same `generate(word, hand,
-   seed)` shape as `placeholderBackend`. Condition each word on `hand.anchors`
-   and decode greedily, or with the per-word seed, so a word looks the same
-   every time it is drawn.
-2. **Own-hand capture.** Let the user write the anchor words on a pad to
-   create a custom hand.
+1. **Ink and paper.** A WebGL pass over the whole HTML-in-Canvas surface:
+   blots where the pen pauses, pooling at stroke ends, line width that varies
+   with speed, and bleed into paper grain. The overlay fallback gets a
+   simpler version.
+2. **Own-hand capture.** Let the user write a few words on a pad, then fit a
+   writer embedding to them. PenGPT does this offline in PyTorch today.
 3. **Legibility check.** Run optional OCR on each new word and re-roll it
    automatically when it doesn't read back.
 4. **Plotter extras.** Optimise pen travel between strokes, and add G-code

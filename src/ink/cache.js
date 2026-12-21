@@ -24,14 +24,20 @@ export class InkCache {
       this.map.set(key, hit);
       return hit;
     }
-    if (!this.pending.has(key)) {
-      const p = this.backend.generate(word, hand, seed).then((ink) => {
-        this.pending.delete(key);
-        this.map.set(key, ink);
-        while (this.map.size > this.limit) this.map.delete(this.map.keys().next().value);
-        this.onReady(key);
-        return ink;
-      });
+    if (this.pending.has(key)) {
+      this.backend.touch?.(key);
+    } else {
+      const p = this.backend.generate(word, hand, seed, key).then(
+        (ink) => {
+          this.pending.delete(key);
+          ink.key = key;
+          this.map.set(key, ink);
+          while (this.map.size > this.limit) this.map.delete(this.map.keys().next().value);
+          this.onReady(key);
+          return ink;
+        },
+        () => { this.pending.delete(key); return null; }, // dropped or failed: asked again later
+      );
       this.pending.set(key, p);
     }
     return null;

@@ -17,6 +17,9 @@ import { tokenize, carryIdentity, planDraft } from './text.js';
 const INS_SCALE = 0.72;
 export { INS_SCALE };
 
+/** Which on-screen slot a span's ink belongs to (struck words have their own). */
+export const inkSlot = (span) => ('ghost' in span.dataset ? 'g:' : '') + span.dataset.uid;
+
 export class Editor {
   constructor(el, { getInk, onChange = () => {}, onLayout = () => {} }) {
     this.el = el;
@@ -131,7 +134,7 @@ export class Editor {
   sizeSpans() {
     const unit = this.unitPx();
     for (const span of this.el.querySelectorAll('.w')) {
-      const ink = this.getInk(span.textContent, +span.dataset.seed);
+      const ink = this.getInk(span.textContent, +span.dataset.seed, inkSlot(span));
       const text = span.textContent;
       const natural = this.measure(text);
       const n = [...text].length;

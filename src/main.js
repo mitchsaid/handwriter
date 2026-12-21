@@ -1,6 +1,7 @@
-import { HANDS, handById } from './hands.js';
+import { HANDS, handById, writerHand } from './hands.js';
 import { InkCache } from './ink/cache.js';
 import { placeholderBackend } from './ink/placeholder.js';
+import { createPenGPT } from './ink/pengpt.js';
 import { Editor } from './editor/editor.js';
 import { tokenize, carryIdentity } from './editor/text.js';
 import { createHost, supportsHtmlInCanvas } from './render/hosts.js';
@@ -30,14 +31,35 @@ doc.id = 'doc';
 doc.setAttribute('aria-label', 'Handwritten document');
 
 let layoutQueued = false;
-const cache = new InkCache(placeholderBackend, {
-  onReady: () => {
-    if (layoutQueued) return;
-    layoutQueued = true;
-    requestAnimationFrame(() => { layoutQueued = false; editor.sizeSpans(); });
-  },
-});
-const getInk = (text, seed) => cache.get(text, hand, seed);
+const relayout = () => {
+  if (layoutQueued) return;
+  layoutQueued = true;
+  requestAnimationFrame(() => { layoutQueued = false; editor.sizeSpans(); });
+};
+
+// Ink comes from PenGPT once its weights are loaded; placeholder strokes stand
+// in until then, or for good if the model can't run (?ink=placeholder forces it).
+const usePenGPT = params.get('ink') !== 'placeholder' && typeof Worker !== 'undefined';
+const pengpt = usePenGPT ? createPenGPT({ url: new URL('../weights/hand.npz', import.meta.url), onStatus: modelStatus }) : null;
+const modelCache = pengpt && new InkCache(pengpt, { onReady: relayout });
+const placeholderCache = new InkCache(placeholderBackend, { onReady: relayout });
+const modelReady = () => pengpt && pengpt.state === 'ready';
+
+// The ink last shown in each word slot. While a word's new ink is being
+// written, its old ink stays on screen instead of the word blinking out.
+const shown = new Map();
+function getInk(text, seed, slot) {
+  if (modelReady() && hand.writer) {
+    const ink = modelCache.get(text, hand, seed);
+    if (ink) { if (slot) shown.set(slot, ink); return ink; }
+    return (slot && shown.get(slot)) || null;
+  }
+  const ink = placeholderCache.get(text, hand, seed);
+  if (ink && slot && (!pengpt || pengpt.state === 'loading')) shown.set(slot, ink);
+  if (shown.size > 20000) shown.clear();
+  return ink;
+}
+
 const anim = new Animator();
 if (matchMedia('(prefers-reduced-motion: reduce)').matches) anim.enabled = false;
 
@@ -118,13 +140,41 @@ function paint(ctx, w, h) {
 
 const $ = (id) => document.getElementById(id);
 const handSel = $('hand');
-for (const h of HANDS) handSel.append(new Option(h.name, h.id));
-handSel.value = hand.id;
-handSel.addEventListener('change', () => {
-  hand = handById(handSel.value);
+function fillHands() {
+  handSel.replaceChildren(...HANDS.map((h) => new Option(h.name, h.id)));
+  if (!HANDS.some((h) => h.id === hand.id)) handSel.append(new Option(hand.name, hand.id));
+  handSel.value = hand.id;
+}
+function setHand(h) {
+  hand = h;
+  fillHands();
   editor.sizeSpans();
   save();
+}
+fillHands();
+handSel.addEventListener('change', () => setHand(handById(handSel.value)));
+$('another').addEventListener('click', () => {
+  if (!modelReady()) return;
+  const ws = pengpt.writers;
+  setHand(writerHand(ws[Math.floor(Math.random() * ws.length)]));
 });
+
+function modelStatus(st) {
+  const el = $('model-status');
+  document.body.dataset.model = st.state;
+  $('another').disabled = st.state !== 'ready';
+  if (st.state === 'loading') {
+    el.textContent = st.total ? `Loading PenGPT handwriting model… ${Math.round((100 * st.got) / st.total)}%` : 'Loading PenGPT handwriting model…';
+  } else if (st.state === 'ready') {
+    el.textContent = `Ink by PenGPT, running on this device${st.simd ? '' : ' (slow mode, no WebAssembly SIMD)'}.`;
+    relayout();
+  } else {
+    el.textContent = `PenGPT couldn't start (${st.error}), so the ink is placeholder strokes.`;
+    relayout();
+  }
+}
+if (!pengpt) modelStatus({ state: 'failed', error: 'turned off' });
+else modelStatus({ state: 'loading' });
 
 for (const btn of document.querySelectorAll('[data-view]')) {
   btn.addEventListener('click', () => editor.setView(btn.dataset.view));
@@ -189,9 +239,19 @@ hoverBtn.addEventListener('click', () => { if (hoverUid) editor.reroll(hoverUid)
 
 // ---------- export ----------
 
+async function settleInk() {
+  for (let i = 0; i < 50; i++) {
+    await placeholderCache.settle();
+    if (modelCache) await modelCache.settle();
+    editor.sizeSpans();
+    await new Promise((r) => requestAnimationFrame(r));
+    if (!placeholderCache.pending.size && !(modelCache && modelCache.pending.size)) return;
+  }
+}
+
 let lastExport = null;
 async function exportSVG() {
-  await cache.settle();
+  await settleInk();
   editor.sizeSpans();
   await new Promise((r) => requestAnimationFrame(r));
   const items = compose();
@@ -252,4 +312,4 @@ function save() {
 if (saved && typeof saved.text === 'string') editor.load(saved);
 else editor.load({ ...sampleState(), view: 'draft' });
 syncToolbar();
-window.handwriter = { editor, cache, anim, host, compose, exportSVG, get hand() { return hand; } };
+window.handwriter = { editor, pengpt, modelCache, placeholderCache, anim, host, compose, exportSVG, settleInk, get hand() { return hand; } };

@@ -9,13 +9,20 @@ const { chromium } = require('playwright');
   const server = await serve(port);
   const browser = await chromium.launch();
   let failed = false;
+  // HTML-in-Canvas with PenGPT ink; overlay fallback with placeholder ink.
   for (const renderer of ['canvas', 'overlay']) {
     const page = await browser.newPage({ viewport: { width: 1100, height: 800 } });
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
     try {
-      await page.goto(`http://localhost:${port}/${renderer === 'overlay' ? '?renderer=overlay' : ''}`);
+      await page.goto(`http://localhost:${port}/${renderer === 'overlay' ? '?renderer=overlay&ink=placeholder' : ''}`);
       await page.waitForFunction(() => window.handwriter);
+      if (renderer === 'canvas') {
+        await page.waitForFunction(() => handwriter.pengpt.state !== 'loading', null, { timeout: 60000 });
+        assert.equal(await page.evaluate(() => handwriter.pengpt.state), 'ready');
+        await page.evaluate(() => handwriter.settleInk());
+        assert.ok(await page.evaluate(() => handwriter.modelCache.map.size) > 40, 'PenGPT inked the page');
+      }
       await page.evaluate(() => { localStorage.clear(); handwriter.anim.enabled = false; handwriter.anim.finishAll(); });
       assert.equal(await page.evaluate(() => handwriter.host.kind), renderer);
 
@@ -71,7 +78,11 @@ const { chromium } = require('playwright');
       assert.ok(clean.every((s) => s.endsWith('#eq')));
 
       // hand switch re-inks without errors
-      await page.selectOption('#hand', 'scrawl');
+      await page.selectOption('#hand', 'dbsuf');
+      if (renderer === 'canvas') {
+        await page.click('#another');
+        assert.match(await page.evaluate(() => handwriter.hand.id), /^pg:/);
+      }
       await page.waitForTimeout(100);
 
       // export

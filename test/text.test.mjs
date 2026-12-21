@@ -21,8 +21,10 @@ test('carryIdentity keeps seeds of unchanged words', () => {
   assert.equal(b[0].seed, a[0].seed);
   assert.equal(b[2].uid, a[2].uid);
   assert.equal(b[3].seed, a[3].seed);
-  assert.notEqual(b[1].uid, a[1].uid);
+  assert.equal(b[1].uid, a[1].uid); // edited in place keeps its identity
+  assert.equal(b[1].text, 'slow');
   assert.equal(b[4].text, 'jumps');
+  assert.ok(!a.some((w) => w.uid === b[4].uid)); // an insertion is a new word
 });
 
 test('planDraft: replacement, inline insertion, deletion', () => {

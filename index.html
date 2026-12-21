@@ -11,7 +11,7 @@
   <header class="bar">
     <div class="brand">
       <strong>Handwriter</strong>
-      <span class="muted">prototype · placeholder strokes until PenGPT runs in the browser</span>
+      <span class="muted">prototype · handwriting by <a href="https://github.com/greydanus/pengpt">PenGPT</a>, running on your device</span>
     </div>
     <div class="controls" role="toolbar" aria-label="Document controls">
       <div class="seg" role="group" aria-label="View">
@@ -21,6 +21,7 @@
       <button type="button" id="accept" title="Make the current text the new clean baseline">Accept corrections</button>
       <button type="button" id="discard" title="Throw away every correction since the baseline">Discard</button>
       <label class="hand">Hand <select id="hand"></select></label>
+      <button type="button" id="another" title="Pick one of PenGPT's 1,192 hands at random" disabled>Another hand</button>
       <button type="button" id="reroll" title="Redraw the word at the caret (Alt+R)">↻ Re-roll word</button>
       <button type="button" id="replay" title="Write the page again">Replay</button>
       <button type="button" id="export" title="SVG pen paths for AxiDraw-style plotters">Export SVG</button>
@@ -31,6 +32,7 @@
     <div id="stage" class="stage">
       <button type="button" id="hover-reroll" class="hover-reroll" hidden title="Re-roll this word">↻</button>
     </div>
+    <p class="status" id="model-status" role="status"></p>
     <p class="hint">
       Type anywhere on the page. In <b>Draft</b>, deletions are struck through, short insertions go above a caret,
       and long insertions move to the margin once the caret leaves them. Hover a word and press ↻ (or Alt+R) to redraw it.

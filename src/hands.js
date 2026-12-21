@@ -1,37 +1,36 @@
 // Hand presets.
 //
-// `anchors` are the fixed style words every word in this hand is conditioned
-// on once the PenGPT backend is connected. Conditioning on fixed anchors
-// (never on the neighbouring words) is what keeps an edit from changing the
-// shape of the words around it.
+// `writer` is one of the 1,192 hands PenGPT learned (its writer embedding).
+// `anchors[0]` is a fixed style word every word in the hand is conditioned
+// on: the model writes "<anchor> <word>" with the anchor's strokes given, and
+// only the word's strokes are kept. Conditioning on a fixed anchor, never on
+// the neighbouring words, keeps an edit from changing the words around it.
+// `temperature` is how loose the writing is (0 is the model's neatest).
 //
-// The remaining fields only drive the placeholder backend.
+// The remaining fields drive the placeholder backend, which draws while the
+// model downloads or if it can't run.
 //
 // Custom hands must come from samples the user writes themselves. There is
 // deliberately no way to import a hand from a photo, and no signature mode.
 
+const PLACEHOLDER = {
+  slant: 0.12, jitter: 0.012, sizeVar: 0.04, rotVar: 0.02, drift: 0.012,
+  tracking: 0.07, xScale: 1.0, weight: 1.6, color: '#1d2b53',
+};
+
+const hand = (id, name, extra = {}) => ({
+  ...PLACEHOLDER, id, name, writer: id, anchors: ['the'], temperature: 0.25, ...extra,
+});
+
 export const HANDS = [
-  {
-    id: 'neat',
-    name: 'Neat print',
-    anchors: ['the', 'quiet', 'garden'],
-    slant: 0.12, jitter: 0.012, sizeVar: 0.04, rotVar: 0.02, drift: 0.012,
-    tracking: 0.07, xScale: 1.0, weight: 1.6, color: '#1d2b53',
-  },
-  {
-    id: 'scrawl',
-    name: 'Quick scrawl',
-    anchors: ['running', 'late', 'again'],
-    slant: 0.28, jitter: 0.028, sizeVar: 0.09, rotVar: 0.05, drift: 0.03,
-    tracking: 0.03, xScale: 0.9, weight: 1.4, color: '#13213f',
-  },
-  {
-    id: 'upright',
-    name: 'Tall upright',
-    anchors: ['simple', 'honest', 'words'],
-    slant: -0.02, jitter: 0.016, sizeVar: 0.05, rotVar: 0.025, drift: 0.015,
-    tracking: 0.09, xScale: 0.82, yScale: 1.15, weight: 1.9, color: '#2a1f4a',
-  },
+  hand('sam', 'Cursive', { slant: 0.25, color: '#1d2b53', weight: 1.5 }),
+  hand('dbsuf', 'Neat print', { slant: 0.02, color: '#1b2d4f' }),
+  hand('o7z6p', 'Casual print', { slant: 0.05, color: '#23283d' }),
+  hand('vy68o', 'Rounded', { slant: 0.1, color: '#2a1f4a' }),
 ];
 
-export const handById = (id) => HANDS.find((h) => h.id === id) || HANDS[0];
+/** Any of PenGPT's hands, by writer id. */
+export const writerHand = (writer) => hand(`pg:${writer}`, `Hand ${writer}`, { writer });
+
+export const handById = (id) =>
+  HANDS.find((h) => h.id === id) || (typeof id === 'string' && id.startsWith('pg:') ? writerHand(id.slice(3)) : HANDS[0]);

@@ -3,7 +3,7 @@
 // the canvas (with stroke-by-stroke animation) and the SVG plotter export.
 
 import { mulberry32, hashString } from '../ink/placeholder.js';
-import { INS_SCALE } from '../editor/editor.js';
+import { INS_SCALE, inkSlot } from '../editor/editor.js';
 
 const NOTE_SCALE = 0.6;
 const MARK_SCALE = 0.5;
@@ -15,10 +15,11 @@ export function composePage({ doc, getInk, unitPx, asc, marginLeft, marginRight 
   for (const span of doc.querySelectorAll('.w')) {
     const rect = span.getClientRects()[0];
     if (!rect) continue;
-    const ink = getInk(span.textContent, +span.dataset.seed);
+    const slot = inkSlot(span);
+    const ink = getInk(span.textContent, +span.dataset.seed, slot);
     words.push({
       span, ink,
-      uid: span.dataset.uid,
+      uid: slot,
       state: span.dataset.state || 'eq',
       run: span.dataset.run,
       x: rect.left - origin.left,
@@ -36,7 +37,7 @@ export function composePage({ doc, getInk, unitPx, asc, marginLeft, marginRight 
     if (!w.ink || w.state === 'margin') continue;
     const scale = w.state === 'ins' ? INS_SCALE : 1;
     const base = w.state === 'ins' ? w.base - raise : w.base;
-    items.push({ id: w.uid, sig: `${w.span.textContent}|${w.span.dataset.seed}|${w.state}`, kind: 'word', strokes: place(w.ink, w.x, base, scale) });
+    items.push({ id: w.uid, sig: `${w.ink.key}|${w.state}`, kind: 'word', strokes: place(w.ink, w.x, base, scale) });
   }
 
   // strike-throughs: one stroke per run of deleted words on the same line
@@ -73,16 +74,16 @@ export function composePage({ doc, getInk, unitPx, asc, marginLeft, marginRight 
     n++;
     const first = run[0];
     const label = String(n);
-    const labelInk = getInk(label + ')', 0);
+    const labelInk = getInk(label + ')', 1);
     // inline marker: a caret with the note number above it
     items.push({ id: `mcaret:${first.uid}`, sig: 'caret', kind: 'mark', strokes: [caretMark(first.x - unitPx * 0.05, first.base, unitPx)] });
-    const markInk = getInk(label, 0);
-    if (markInk) items.push({ id: `mlabel:${first.uid}`, sig: label, kind: 'mark', strokes: place(markInk, first.x - unitPx * 0.12, first.base - raise * 0.75, MARK_SCALE) });
+    const markInk = getInk(label, 1);
+    if (markInk) items.push({ id: `mlabel:${first.uid}`, sig: markInk.key, kind: 'mark', strokes: place(markInk, first.x - unitPx * 0.12, first.base - raise * 0.75, MARK_SCALE) });
     // the note itself, wrapped inside the margin column
     let y = Math.max(first.base, noteY + lineGap);
     let x = marginLeft;
     if (labelInk) {
-      items.push({ id: `mnum:${first.uid}`, sig: label, kind: 'note', strokes: place(labelInk, x, y, NOTE_SCALE) });
+      items.push({ id: `mnum:${first.uid}`, sig: labelInk.key, kind: 'note', strokes: place(labelInk, x, y, NOTE_SCALE) });
       x += labelInk.advance * unitPx * NOTE_SCALE + 6;
     }
     const indent = x;
@@ -90,7 +91,7 @@ export function composePage({ doc, getInk, unitPx, asc, marginLeft, marginRight 
       if (!w.ink) continue;
       const wpx = w.ink.advance * unitPx * NOTE_SCALE;
       if (x > indent && x + wpx > marginLeft + noteWidth) { x = indent; y += lineGap; }
-      items.push({ id: `note:${w.uid}`, sig: `${w.span.textContent}|${w.span.dataset.seed}`, kind: 'note', strokes: place(w.ink, x, y, NOTE_SCALE) });
+      items.push({ id: `note:${w.uid}`, sig: w.ink.key, kind: 'note', strokes: place(w.ink, x, y, NOTE_SCALE) });
       x += wpx + unitPx * 0.3 * NOTE_SCALE;
     }
     noteY = y;
