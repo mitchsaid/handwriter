@@ -203,6 +203,20 @@ const { chromium } = require('playwright');
       assert.match(await text(), /Dear Ada/);
       await page.click('button[data-mode=clean]');
 
+      // traces: select everything and delete it, and new writing starts back at the top, over the traces
+      await page.click('button[data-mode=traces]');
+      p = await at('Dear');
+      await page.mouse.click(p.x - 5, p.y);
+      await page.keyboard.press('Control+a');
+      await page.keyboard.press('Backspace');
+      await page.keyboard.type('Hi', { delay: 10 });
+      const pos = await page.evaluate(() => {
+        const d = document.getElementById('doc').getBoundingClientRect(), r = [...document.querySelectorAll('#doc .w')].find((s) => s.textContent === 'Hi').getBoundingClientRect();
+        return { dx: r.left - d.left, dy: r.top - d.top, pinned: document.querySelectorAll('#doc .ghost.pinned').length, ghosts: document.querySelectorAll('#doc .ghost').length };
+      });
+      assert.ok(pos.dx < 130 && pos.dy < 120, `writing starts at the top: ${JSON.stringify(pos)}`);
+      assert.equal(pos.pinned, pos.ghosts);
+
       assert.deepEqual(errors, []);
       console.log(`ok - ${renderer}`);
     } catch (e) {

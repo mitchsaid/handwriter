@@ -292,6 +292,9 @@ export class Editor {
       if (ink) target = ink.advance * unit * (span.dataset.state === 'ins' ? INS_SCALE : 1);
       span.style.letterSpacing = n ? `${((target - natural) / n).toFixed(2)}px` : '';
     }
+    // note where every word now sits, before the browser gets to delete any
+    // of them (by the time an input event arrives, the spans are gone)
+    this.pinTrail();
     this.onLayout();
   }
 
@@ -384,7 +387,6 @@ export class Editor {
 
   applyText(text, sel, type, { noTrace = false } = {}) {
     const texts = tokenize(text).filter((t) => t.t === 'w').map((t) => t.s);
-    this.pinTrail();
     const prev = this.words;
     this.words = carryIdentity(prev, texts);
     this.text = text;

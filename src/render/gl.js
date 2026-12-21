@@ -65,13 +65,15 @@ void main() {
     float a = ink.a;
     // ink never lies quite evenly: soft, low-frequency patches of more and less
     float mott = fbm(px * 0.22 + 31.0);
-    a *= 1.0 - uMottle * 0.7 * smoothstep(0.35, 0.75, mott) * (1.0 - uPencil * 0.5);
+    vec3 raw = ink.a > 0.02 ? ink.rgb / ink.a : uInkColor;
+    float darkInk = smoothstep(0.25, 0.55, 1.0 - dot(raw, vec3(0.299, 0.587, 0.114))); // not white-out
+    a *= 1.0 - uMottle * 0.7 * darkInk * smoothstep(0.35, 0.75, mott) * (1.0 - uPencil * 0.5);
     float spread = smoothstep(0.04, 0.7, blur) * (0.3 + 0.45 * fibre) * min(uPen.x, 1.6);
     float alpha = max(a, spread * 0.5);
     float tooth = min(uPen.y, 0.9);                                             // dry tips skip over the grain
     alpha *= 1.0 - tooth * smoothstep(mix(0.58, 0.48, uPencil), 0.78, grain) * (1.0 - 0.6 * a * (1.0 - uPencil));
     vec3 inkCol = ink.a > 0.02 ? ink.rgb / ink.a : uInkColor;
-    inkCol *= 1.0 + uMottle * 0.35 * (fbm(px * 0.11 + 7.0) - 0.5);           // and its colour drifts a little
+    inkCol *= 1.0 + uMottle * 0.35 * darkInk * (fbm(px * 0.11 + 7.0) - 0.5);           // and its colour drifts a little
     float dark = 1.0 - dot(inkCol, vec3(0.299, 0.587, 0.114));
     float edge = clamp(a * dark - blur, 0.0, 1.0);
     inkCol *= 1.0 - uPen.z * edge;                                                // edges dry darker

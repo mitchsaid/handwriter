@@ -39,14 +39,17 @@ export function composePage({ doc, getInk, unitPx, asc, correction = null }) {
     traces.push({ id: w.uid, sig: `${w.ink.key}|del`, kind: correction === 'erase' ? 'trace' : 'word', deleted: true, strokes: place(w.ink, w.x, w.base, 1) });
   }
   if (correction === 'whiteout') {
+    const placed = new Map(traces.map((t) => [t.id, t.strokes]));
     for (const run of groupRuns(words, (w) => w.state === 'del', unitPx)) {
       const first = run[0];
-      const x0 = first.x - unitPx * 0.14, x1 = runEndX(run) + unitPx * 0.14;
-      // cover every ascender and descender of the deleted words
-      let top = 0.8, bottom = 0.15;
-      for (const w of run) if (w.ink) { top = Math.max(top, w.ink.bbox.y1); bottom = Math.max(bottom, -w.ink.bbox.y0); }
+      // cover every bit of ink the deleted words put down, tails and all
+      let x0 = first.x, x1 = runEndX(run), top = first.base - 0.8 * unitPx, bottom = first.base + 0.15 * unitPx;
+      for (const w of run) for (const st of placed.get(w.uid) || []) for (const [x, y] of st) {
+        x0 = Math.min(x0, x); x1 = Math.max(x1, x); top = Math.min(top, y); bottom = Math.max(bottom, y);
+      }
+      const pad = unitPx * 0.16;
       covers.push({ id: `patch:${first.uid}`, sig: `patch|${run.length}`, kind: 'patch', deleted: true, strokes: [],
-        fill: blob(x0, first.base - (top + 0.12) * unitPx, x1, first.base + (bottom + 0.12) * unitPx, first.uid, unitPx) });
+        fill: blob(x0 - pad, top - pad, x1 + pad, bottom + pad, first.uid, unitPx) });
     }
   }
 
@@ -142,7 +145,8 @@ function wobblyLine(x0, y0, x1, y1, seedStr, unitPx) {
 /** A white-out patch: a rounded blob with a slightly uneven edge. */
 function blob(x0, y0, x1, y1, seedStr, unitPx) {
   const rng = mulberry32(hashString('blob' + seedStr));
-  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, rx = (x1 - x0) / 2, ry = (y1 - y0) / 2;
+  // a little larger than the box, since the rounded corners cut into it
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, rx = ((x1 - x0) / 2) * 1.08 + 2, ry = ((y1 - y0) / 2) * 1.14;
   const pts = [];
   const n = 48;
   for (let k = 0; k < n; k++) {
@@ -150,7 +154,7 @@ function blob(x0, y0, x1, y1, seedStr, unitPx) {
     // a squarish superellipse, so long words get a brush-stroke shape
     const c = Math.cos(a), s = Math.sin(a);
     const ex = Math.sign(c) * Math.abs(c) ** 0.35, ey = Math.sign(s) * Math.abs(s) ** 0.5;
-    const wob = 1 + (rng() - 0.5) * 0.06;
+    const wob = 1 + rng() * 0.05;
     pts.push([cx + ex * rx * wob + (rng() - 0.5) * unitPx * 0.03, cy + ey * ry * wob]);
   }
   return pts;
