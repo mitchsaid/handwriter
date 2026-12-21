@@ -19,7 +19,7 @@ and you can write an optional correction that goes small above them with a
 caret. Click a crossed-out word to accept the correction, edit it, or remove
 the cross-out; **Accept all** does every one at once.
 
-**Size** scales the writing (and the ruled lines with it).
+**Size** scales the writing (and the ruled lines with it), writes the page again at the new size, and moves any traces to match.
 
 **Start over** offers a *Clean copy* (keep the text, accept every correction,
 drop every cross-out and trace), a *Blank page*, or the sample letter. Undo

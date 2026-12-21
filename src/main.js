@@ -518,11 +518,13 @@ let size = [0.8, 1, 1.25, 1.5].includes(saved?.size) ? saved.size : 1;
 sizeSel.value = String(size);
 doc.style.setProperty('--size', size);
 sizeSel.addEventListener('change', () => {
+  const ratio = +sizeSel.value / size;
   size = +sizeSel.value;
   doc.style.setProperty('--size', size);
+  editor.rescaleTraces(ratio);
   editor.widthCache.clear();
   editor.render(editor.getSelectionOffsets());
-  host.requestPaint();
+  rewrite(); // the page is written again at the new size
   save();
 });
 

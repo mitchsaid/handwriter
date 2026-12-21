@@ -223,6 +223,13 @@ export class Editor {
     this.applyText(text, null, 'accept', { noTrace: true });
   }
 
+  /** The writing got bigger or smaller: move the traces to match. */
+  rescaleTraces(ratio) {
+    const cs = getComputedStyle(this.el);
+    const ox = parseFloat(cs.paddingLeft) || 0, oy = parseFloat(cs.paddingTop) || 0;
+    for (const e of this.trail) if (e.pos) e.pos = { x: ox + (e.pos.x - ox) * ratio, y: oy + (e.pos.y - oy) * ratio };
+  }
+
   /** Accept every correction and drop every trace: a clean copy of the text. */
   cleanCopy() {
     this.acceptCrossOut();
