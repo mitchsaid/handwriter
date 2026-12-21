@@ -17,7 +17,7 @@
 import { mulberry32, hashString } from '../ink/placeholder.js';
 import { strokeLength } from './compose.js';
 
-const DEFAULT_PEN = { widthVar: 1, taper: 0.45, pool: 1, blots: 1, nib: 0, angle: 40, alpha: 0.9, streaks: 0 };
+const DEFAULT_PEN = { widthVar: 1, taper: 0.45, pool: 1, blots: 1, nib: 0, angle: 40, alpha: 0.9, streaks: 0, pooling: 0 };
 
 function prepare(item, weight, pen) {
   if (item.fx && item.fx.weight === weight && item.fx.pen === pen) return item.fx;
@@ -29,7 +29,7 @@ function prepare(item, weight, pen) {
     const n = s.length;
     const w = new Float32Array(n);
     const nx = new Float32Array(n), ny = new Float32Array(n);
-    const blots = [];
+    const blots = [], pools = [];
     const phase = rng() * 6.28, freq = 0.02 + rng() * 0.03, amp = 0.08 + rng() * 0.08;
     let along = 0;
     for (let i = 0; i < n; i++) {
@@ -47,6 +47,7 @@ function prepare(item, weight, pen) {
         const la = Math.hypot(ax, ay), lb = Math.hypot(bx, by);
         if (la > 1e-6 && lb > 1e-6) turn = Math.acos(Math.max(-1, Math.min(1, (ax * bx + ay * by) / (la * lb))));
         if (turn > 1.9 && rng() < 0.35 * pen.blots) blots.push({ i, r: 0.5 + rng() * 0.2 });
+        if (turn > 1.3 && (!pools.length || i - pools[pools.length - 1] > 2)) pools.push(i);
       }
       const slow = Math.min(1, turn / 1.2);
       // nib: broad across its edge, thin along it (screen y is down, so flip)
@@ -69,10 +70,11 @@ function prepare(item, weight, pen) {
     let streak = null;
     if (L > 14 && rng() < pen.streaks) {
       const t0 = rng() * 0.5;
-      streak = { from: t0 * L, to: (t0 + 0.25 + rng() * 0.4) * L, k: [(rng() - 0.5) * 0.9, (rng() - 0.5) * 0.9] };
+      const lines = 2 + Math.floor(rng() * 3);
+      streak = { from: t0 * L, to: (t0 + 0.25 + rng() * 0.4) * L, k: Array.from({ length: lines }, () => (rng() - 0.5) * 1.1) };
     }
     const restBlot = L > 6 && rng() < 0.03 * pen.blots ? 0.85 + rng() * 0.3 : 0;
-    return { w: sm, nx, ny, lens, L, blots, restBlot, streak, pool: pen.pool ? 1 + 0.35 * pen.pool * (0.7 + rng() * 0.6) : 0 };
+    return { w: sm, nx, ny, lens, L, blots, pools, restBlot, streak, pool: pen.pool ? 1 + 0.35 * pen.pool * (0.7 + rng() * 0.6) : 0 };
   });
   item.fx = { weight, pen, strokes };
   return item.fx;
@@ -106,34 +108,47 @@ export function drawItemFx(ctx, item, t, weight, pen = DEFAULT_PEN) {
     const r = Math.max(0, Math.min(1, (upto - f.lens[m - 1]) / seg));
     const at = (i, side) => [s[i][0] + side * f.nx[i] * f.w[i] * half, s[i][1] + side * f.ny[i] * f.w[i] * half];
     const lerp = (p, q) => [p[0] + (q[0] - p[0]) * r, p[1] + (q[1] - p[1]) * r];
+    // The stroke is a union of quads (one per segment) and discs (at each
+    // point, which round the joins). Every piece winds the same way, so the
+    // nonzero fill unites them: no holes where a loop folds back on itself,
+    // and the stroke's own overlaps don't darken, only other strokes' do.
     const path = new Path2D();
-    path.moveTo(...at(0, 1));
-    for (let i = 1; i < m; i++) path.lineTo(...at(i, 1));
-    const endL = lerp(at(m - 1, 1), at(m, 1)), endR = lerp(at(m - 1, -1), at(m, -1));
-    path.lineTo(...endL);
-    // a round, thin end
-    const ex = (endL[0] + endR[0]) / 2, ey = (endL[1] + endR[1]) / 2;
-    const er = Math.hypot(endL[0] - endR[0], endL[1] - endR[1]) / 2;
-    path.lineTo(...endR);
-    for (let i = m - 1; i >= 0; i--) path.lineTo(...at(i, -1));
-    path.closePath();
-    // circles wind the same way as the outline (it runs anticlockwise on
-    // screen), so the nonzero fill unites them instead of punching holes
-    path.moveTo(ex + er, ey);
-    path.arc(ex, ey, er, 0, Math.PI * 2, true);
+    const disc = (x, y, rad) => { if (rad > 0.05) { path.moveTo(x + rad, y); path.arc(x, y, rad, 0, Math.PI * 2, false); } };
+    const quad = (a, b, c, d) => {
+      const area = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]) + (c[0] - a[0]) * (d[1] - a[1]) - (d[0] - a[0]) * (c[1] - a[1]);
+      const pts = area >= 0 ? [a, b, c, d] : [d, c, b, a];
+      path.moveTo(...pts[0]); path.lineTo(...pts[1]); path.lineTo(...pts[2]); path.lineTo(...pts[3]); path.closePath();
+    };
+    let pl = at(0, 1), pr = at(0, -1);
+    for (let i = 1; i <= m; i++) {
+      const last = i === m;
+      const l = last ? lerp(at(m - 1, 1), at(m, 1)) : at(i, 1);
+      const rr = last ? lerp(at(m - 1, -1), at(m, -1)) : at(i, -1);
+      quad(pl, l, rr, pr);
+      const cx = (l[0] + rr[0]) / 2, cy = (l[1] + rr[1]) / 2;
+      disc(cx, cy, Math.hypot(l[0] - rr[0], l[1] - rr[1]) / 2);
+      pl = l; pr = rr;
+    }
     // where the pen lands: round, with a little pool on wet pens
-    const r0 = f.w[0] * half * (f.pool || 1);
-    path.moveTo(s[0][0] + r0, s[0][1]);
-    path.arc(s[0][0], s[0][1], r0, 0, Math.PI * 2, true);
-    if (f.restBlot) { path.moveTo(s[0][0] + weight * f.restBlot, s[0][1]); path.arc(s[0][0], s[0][1], weight * f.restBlot, 0, Math.PI * 2, true); }
-    for (const b of f.blots) if (b.i < m) { const R = weight * b.r * f.w[b.i]; path.moveTo(s[b.i][0] + R, s[b.i][1]); path.arc(s[b.i][0], s[b.i][1], R, 0, Math.PI * 2, true); }
+    disc(s[0][0], s[0][1], f.w[0] * half * (f.pool || 1));
+    if (f.restBlot) disc(s[0][0], s[0][1], weight * f.restBlot);
+    for (const b of f.blots) if (b.i < m) disc(s[b.i][0], s[b.i][1], weight * b.r * f.w[b.i]);
     ctx.fill(path);
+    // ink gathers where the pen slows into a turn and where it lands
+    if (pen.pooling) {
+      const dark = new Path2D();
+      const spot = (i) => { const R = f.w[i] * half * 0.75; dark.moveTo(s[i][0] + R, s[i][1]); dark.arc(s[i][0], s[i][1], R, 0, Math.PI * 2, false); };
+      spot(0);
+      for (const i of f.pools) if (i < m) spot(i);
+      ctx.globalAlpha = base * pen.pooling;
+      ctx.fill(dark);
+    }
     // dry streak: thin lines of paper showing through, along the stroke
     if (f.streak && upto > f.streak.from && half > 0.9) {
       ctx.save();
       ctx.globalCompositeOperation = 'destination-out';
-      ctx.globalAlpha = base * 0.45;
-      ctx.lineWidth = half * 0.28;
+      ctx.globalAlpha = base * 0.28;
+      ctx.lineWidth = Math.max(0.35, half * 0.16);
       ctx.lineCap = 'round';
       const p = new Path2D();
       for (const kk of f.streak.k) {

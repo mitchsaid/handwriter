@@ -171,6 +171,12 @@ const { chromium } = require('playwright');
       await page.keyboard.press('Escape');
       await page.selectOption('#pen', 'fountain');
 
+      // writing size scales the ink
+      const unit0 = await page.evaluate(() => handwriter.editor.unitPx());
+      await page.selectOption('#size', '1.25');
+      assert.ok(Math.abs(await page.evaluate(() => handwriter.editor.unitPx()) - unit0 * 1.25) < 0.5);
+      await page.selectOption('#size', '1');
+
       // effects toggle
       assert.match(await page.evaluate(() => handwriter.host.label), renderer === 'canvas' ? /WebGL/ : /Overlay/);
       await page.click('#effects');

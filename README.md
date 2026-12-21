@@ -19,6 +19,8 @@ and you can write an optional correction that goes small above them with a
 caret. Click a crossed-out word to accept the correction, edit it, or remove
 the cross-out; **Accept all** does every one at once.
 
+**Size** scales the writing (and the ruled lines with it).
+
 **Start over** offers a *Clean copy* (keep the text, accept every correction,
 drop every cross-out and trace), a *Blank page*, or the sample letter. Undo
 brings the old page back.
@@ -107,13 +109,15 @@ looks the same either way) are worked out from the strokes
 follows the nib angle (thick across the nib, thin along it), pressure wander
 and slowing into turns. The pen lands with a small pool and lifts with a
 thinning exit rather than a dot. Strokes are slightly translucent, so where
-they cross the ink reads darker. Drier pens get the odd streak where the nib
+they cross the ink reads darker, and ink gathers a little where the pen slows. Ink never lies quite evenly: soft patches of more and less, and a slight drift in colour. Drier pens get the odd streak where the nib
 ran short, and wet ones the odd blot. With HTML-in-Canvas, a WebGL2 pass
 (`src/render/gl.js`) combines the paper, the ink and the editable element
 (uploaded with `texElementSubImage2D`) in one shader. It bleeds the ink along
 the paper fibres, darkens its drying edges, lets dry ink skip over the grain,
 and puts the caret and selection through the same paper. The overlay fallback
 uses a grain tile and a blurred under-pass instead.
+
+![The five pens, close up](docs/pens.png)
 
 **Pen** (`src/render/materials.js`) is a preset: *Fountain pen*, *Ballpoint*
 (thin and even, skips over grain), *Fineliner* (uniform and crisp),

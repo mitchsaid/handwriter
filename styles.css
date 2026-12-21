@@ -55,13 +55,13 @@ main { max-width: 1000px; margin: 28px auto 60px; padding: 0 16px; }
 
 /* The editable text: transparent glyphs, visible caret and selection. */
 #doc {
-  --unit: 27px;               /* ink size: px per handwriting unit (caps ~0.8) */
   display: block;
   width: 100%;
   min-height: 640px;
   padding: 56px 64px 72px 112px; /* the margin is on the left, as on ruled paper */
   position: relative;
-  font: 22px/2.6 Georgia, "Times New Roman", serif;
+  /* --size is the writing size from the toolbar; ink is drawn at 27/22 of the font size per unit (caps ~0.8 unit) */
+  font: calc(22px * var(--size, 1))/2.6 Georgia, "Times New Roman", serif;
   word-spacing: 5px;
   white-space: pre-wrap;
   overflow-wrap: break-word;
@@ -92,7 +92,7 @@ main { max-width: 1000px; margin: 28px auto 60px; padding: 0 16px; }
 .linkish { border: none; background: none; padding: 0; color: #3b5bab; text-decoration: underline; cursor: pointer; font-size: 13px; }
 
 @media (max-width: 760px) {
-  #doc { padding: 32px 20px 48px 52px; font-size: 20px; --unit: 24px; }
+  #doc { padding: 32px 20px 48px 52px; font-size: calc(20px * var(--size, 1)); }
 }
 
 dialog { border: none; border-radius: 10px; padding: 0; width: min(760px, 94vw); box-shadow: 0 20px 60px rgba(0,0,0,.3); }

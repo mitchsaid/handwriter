@@ -16,11 +16,11 @@
 //   angle  nib angle in degrees, for pens with a shaped nib (nib > 0 is how
 //          much thicker a stroke across the nib is than one along it)
 export const PENS = [
-  { id: 'fountain', name: 'Fountain pen', color: '#1d2b53', weight: 1.0, flow: 0.7, bleed: 1.0, nib: 0.65, angle: 40, widthVar: 0.8, taper: 0.5, pool: 0.8, blots: 0.8, streaks: 0.12, tooth: 0.22, edge: 0.45, trace: 'whiteout' },
-  { id: 'ballpoint', name: 'Ballpoint', color: '#22348c', weight: 0.72, flow: 0.45, bleed: 0.06, nib: 0, angle: 0, widthVar: 0.25, taper: 0.3, pool: 0.3, blots: 0.2, streaks: 0.16, tooth: 0.5, edge: 0.0, trace: 'whiteout' },
-  { id: 'fineliner', name: 'Fineliner', color: '#17171c', weight: 0.8, flow: 0.65, bleed: 0.22, nib: 0, angle: 0, widthVar: 0.04, taper: 0.08, pool: 0, blots: 0, streaks: 0.02, tooth: 0.08, edge: 0.05, trace: 'whiteout' },
-  { id: 'marker', name: 'Marker', color: '#1b1b22', weight: 2.1, flow: 0.75, bleed: 1.2, nib: 0.6, angle: 35, widthVar: 0.1, taper: 0.06, pool: 0.18, blots: 0, streaks: 0.22, tooth: 0.05, edge: 0.15, trace: 'whiteout' },
-  { id: 'pencil', name: 'Pencil', color: '#3e3f45', weight: 0.85, flow: 0.5, bleed: 0, nib: 0, angle: 0, widthVar: 0.5, taper: 0.45, pool: 0, blots: 0, streaks: 0, tooth: 0.6, edge: 0, pencil: true, trace: 'erase' },
+  { id: 'fountain', name: 'Fountain pen', color: '#1d2b53', weight: 1.0, flow: 0.7, bleed: 1.0, nib: 0.65, angle: 40, widthVar: 0.8, taper: 0.5, pool: 0.8, blots: 0.8, streaks: 0.12, tooth: 0.22, edge: 0.45, pooling: 0.18, mottle: 0.3, trace: 'whiteout' },
+  { id: 'ballpoint', name: 'Ballpoint', color: '#22348c', weight: 0.72, flow: 0.45, bleed: 0.06, nib: 0, angle: 0, widthVar: 0.25, taper: 0.3, pool: 0.3, blots: 0.2, streaks: 0.16, tooth: 0.5, edge: 0.0, pooling: 0.12, mottle: 0.15, trace: 'whiteout' },
+  { id: 'fineliner', name: 'Fineliner', color: '#17171c', weight: 0.8, flow: 0.65, bleed: 0.22, nib: 0, angle: 0, widthVar: 0.04, taper: 0.08, pool: 0, blots: 0, streaks: 0.02, tooth: 0.08, edge: 0.05, pooling: 0.04, mottle: 0.04, trace: 'whiteout' },
+  { id: 'marker', name: 'Marker', color: '#1b1b22', weight: 2.1, flow: 0.75, bleed: 1.2, nib: 0.6, angle: 35, widthVar: 0.1, taper: 0.06, pool: 0.18, blots: 0, streaks: 0.22, tooth: 0.05, edge: 0.15, pooling: 0.1, mottle: 0.2, alphaMin: 0.72, alphaSpan: 0.2, trace: 'whiteout' },
+  { id: 'pencil', name: 'Pencil', color: '#3e3f45', weight: 0.85, flow: 0.5, bleed: 0, nib: 0, angle: 0, widthVar: 0.5, taper: 0.45, pool: 0, blots: 0, streaks: 0, tooth: 0.6, edge: 0, pooling: 0, mottle: 0.12, pencil: true, trace: 'erase' },
 ];
 
 /** The settings the Adjust panel offers for a pen, with their ranges. */
@@ -47,7 +47,8 @@ export function effectivePen(pen, adj = {}) {
     bleed: (adj.bleed ?? pen.bleed) * (0.6 + 0.6 * flow),
     weight: adj.weight ?? pen.weight,
     angle: adj.angle ?? pen.angle,
-    alpha: pen.pencil ? 0.62 + 0.38 * flow : 0.74 + 0.24 * flow,
+    alpha: pen.pencil ? 0.7 + 0.3 * flow : (pen.alphaMin ?? 0.74) + (pen.alphaSpan ?? 0.24) * flow,
+    pooling: pen.pooling * (0.4 + flow),
     pool: pen.pool * (0.3 + flow),
     blots: pen.blots * (0.15 + flow),
     streaks: Math.min(0.9, pen.streaks * (0.3 + 2 * dry)),

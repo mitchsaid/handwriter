@@ -289,7 +289,7 @@ export class Editor {
   }
 
   unitPx() {
-    return parseFloat(getComputedStyle(this.el).getPropertyValue('--unit')) || 26;
+    return (parseFloat(getComputedStyle(this.el).fontSize) || 22) * (27 / 22);
   }
 
   fontString() {

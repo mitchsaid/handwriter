@@ -129,6 +129,8 @@ function graphitePattern(ctx) {
   }
   g.putImageData(img, 0, 0);
   graphite = ctx.createPattern(c, 'repeat');
+  // one grain per device pixel, so graphite stays fine-grained on sharp screens
+  graphite.setTransform(new DOMMatrix().scale(1 / (window.devicePixelRatio || 1)));
   return graphite;
 }
 
@@ -510,6 +512,20 @@ document.addEventListener('pointerdown', (e) => {
 });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !adjustPanel.hidden) toggleAdjust(false); });
 
+// writing size: scales the font (and so the line spacing and the ink)
+const sizeSel = $('size');
+let size = [0.8, 1, 1.25, 1.5].includes(saved?.size) ? saved.size : 1;
+sizeSel.value = String(size);
+doc.style.setProperty('--size', size);
+sizeSel.addEventListener('change', () => {
+  size = +sizeSel.value;
+  doc.style.setProperty('--size', size);
+  editor.widthCache.clear();
+  editor.render(editor.getSelectionOffsets());
+  host.requestPaint();
+  save();
+});
+
 paperSel.addEventListener('change', () => {
   surface = paperById(paperSel.value);
   host.requestPaint();
@@ -673,7 +689,7 @@ let saveTimer = 0;
 function save() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
-    try { localStorage.setItem(STORE, JSON.stringify({ ...editor.snapshot(), hand: hand.id, effects, pen: pen.id, penAdjust, paper: surface.id })); } catch {}
+    try { localStorage.setItem(STORE, JSON.stringify({ ...editor.snapshot(), hand: hand.id, effects, pen: pen.id, penAdjust, paper: surface.id, size })); } catch {}
   }, 300);
 }
 

@@ -18,6 +18,7 @@ uniform sampler2D uPaper, uInk, uEl;
 uniform vec2 uSize;      // canvas grid pixels
 uniform float uDpr, uFx;
 uniform vec4 uPen;       // bleed, tooth, dark edges, pencil (from the pen and the paper)
+uniform float uMottle;   // how uneven the ink lies
 uniform vec4 uSurf;      // paper grain, fibre, grain scale, flecks
 uniform vec3 uInkColor;
 in vec2 vUv;
@@ -62,11 +63,15 @@ void main() {
     }
     blur /= 12.0;
     float a = ink.a;
+    // ink never lies quite evenly: soft, low-frequency patches of more and less
+    float mott = fbm(px * 0.22 + 31.0);
+    a *= 1.0 - uMottle * 0.7 * smoothstep(0.35, 0.75, mott) * (1.0 - uPencil * 0.5);
     float spread = smoothstep(0.04, 0.7, blur) * (0.3 + 0.45 * fibre) * min(uPen.x, 1.6);
     float alpha = max(a, spread * 0.5);
     float tooth = min(uPen.y, 0.9);                                             // dry tips skip over the grain
     alpha *= 1.0 - tooth * smoothstep(mix(0.58, 0.48, uPencil), 0.78, grain) * (1.0 - 0.6 * a * (1.0 - uPencil));
-    vec3 inkCol = a > 0.02 ? ink.rgb / a : uInkColor;
+    vec3 inkCol = ink.a > 0.02 ? ink.rgb / ink.a : uInkColor;
+    inkCol *= 1.0 + uMottle * 0.35 * (fbm(px * 0.11 + 7.0) - 0.5);           // and its colour drifts a little
     float dark = 1.0 - dot(inkCol, vec3(0.299, 0.587, 0.114));
     float edge = clamp(a * dark - blur, 0.0, 1.0);
     inkCol *= 1.0 - uPen.z * edge;                                                // edges dry darker
@@ -102,7 +107,7 @@ export function createCompositor(canvas) {
   gl.enableVertexAttribArray(loc);
   gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
   const u = (n) => gl.getUniformLocation(prog, n);
-  const U = { paper: u('uPaper'), ink: u('uInk'), el: u('uEl'), size: u('uSize'), dpr: u('uDpr'), fx: u('uFx'), pen: u('uPen'), surf: u('uSurf'), inkColor: u('uInkColor') };
+  const U = { paper: u('uPaper'), ink: u('uInk'), el: u('uEl'), size: u('uSize'), dpr: u('uDpr'), fx: u('uFx'), pen: u('uPen'), mottle: u('uMottle'), surf: u('uSurf'), inkColor: u('uInkColor') };
   const tex = [0, 1, 2].map((i) => {
     const t = gl.createTexture();
     gl.activeTexture(gl.TEXTURE0 + i);
@@ -136,6 +141,7 @@ export function createCompositor(canvas) {
       gl.uniform1f(U.dpr, dpr);
       gl.uniform1f(U.fx, fx ? 1 : 0);
       gl.uniform4f(U.pen, pen.bleed * surface.bleed, pen.tooth * surface.tooth, pen.edge, pen.pencil ? 1 : 0);
+      gl.uniform1f(U.mottle, pen.mottle || 0);
       gl.uniform4f(U.surf, surface.grain, surface.fibre, surface.scale, surface.flecks ? 1 : 0);
       const c = hexToRgb(inkColor);
       gl.uniform3f(U.inkColor, c[0], c[1], c[2]);
