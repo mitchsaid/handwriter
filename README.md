@@ -71,7 +71,7 @@ word with a new seed. The new seed sticks to that word.
 non-editable spans so they keep their place in the line. New writing at the
 start or end of a paragraph is ordinary ink, not a correction.
 
-**Export.** One unfilled `<path>` per stroke, in writing order, inside a
+**Export.** **Export SVG** opens a preview with Download and Copy buttons (Copy is there because some embedded viewers block downloads). The file has one unfilled `<path>` per stroke, in writing order, inside a
 single Inkscape layer, with the page sized in millimetres. The export includes
 whichever view is showing (Draft exports the corrections), but not the paper
 rules.

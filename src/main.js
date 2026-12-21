@@ -189,21 +189,42 @@ hoverBtn.addEventListener('click', () => { if (hoverUid) editor.reroll(hoverUid)
 
 // ---------- export ----------
 
+let lastExport = null;
 async function exportSVG() {
   await cache.settle();
   editor.sizeSpans();
   await new Promise((r) => requestAnimationFrame(r));
   const items = compose();
   const svg = toSVG(items, { width: doc.offsetWidth, height: doc.offsetHeight, strokeWidth: hand.weight, color: hand.color });
+  window.__lastSVG = svg; // for tests
+  if (lastExport) URL.revokeObjectURL(lastExport.url);
+  lastExport = { svg, url: URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' })) };
+  $('export-preview').src = lastExport.url;
+  const strokes = items.reduce((n, it) => n + it.strokes.length, 0);
+  $('export-stats').textContent = `${strokes} strokes · ${editor.view === 'draft' ? 'Draft view, with corrections' : 'Clean copy'} · ${(svg.length / 1024).toFixed(0)} KB`;
+  const dlg = $('export-dialog');
+  if (!dlg.open) dlg.showModal();
+}
+
+$('export-download').addEventListener('click', () => {
+  if (!lastExport) return;
   const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+  a.href = lastExport.url;
   a.download = `handwriter-${editor.view}.svg`;
   document.body.append(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  window.__lastSVG = svg; // for tests
-}
+});
+$('export-copy').addEventListener('click', async (e) => {
+  if (!lastExport) return;
+  try {
+    await navigator.clipboard.writeText(lastExport.svg);
+    e.target.textContent = 'Copied';
+  } catch {
+    e.target.textContent = 'Copy blocked';
+  }
+  setTimeout(() => { e.target.textContent = 'Copy SVG'; }, 1500);
+});
 
 // ---------- persistence ----------
 

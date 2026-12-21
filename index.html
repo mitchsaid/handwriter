@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Handwriter: a handwritten word processor (prototype)</title>
+  <meta name="claude:search" content="A word processor whose text is drawn as handwriting on lined paper. Type and edit normally; a Draft view shows edits as hand corrections with strike-throughs, caret insertions and margin notes, and a Clean copy view re-inks changed words. Pages export as SVG pen paths for pen plotters.">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body data-view="draft">
@@ -37,6 +38,20 @@
       · <button type="button" id="reset" class="linkish">Reset sample</button>
     </p>
   </main>
+
+  <dialog id="export-dialog" aria-labelledby="export-title">
+    <form method="dialog" class="export">
+      <h2 id="export-title">SVG for pen plotters</h2>
+      <p class="muted">One unfilled path per stroke in a single Inkscape layer, sized in millimetres. Open it in Inkscape with the AxiDraw extension, or any plotter tool that reads SVG.</p>
+      <div class="preview"><img id="export-preview" alt="Preview of the exported page"></div>
+      <p id="export-stats" class="muted"></p>
+      <div class="row">
+        <button type="button" id="export-download">Download .svg</button>
+        <button type="button" id="export-copy">Copy SVG</button>
+        <button value="close">Close</button>
+      </div>
+    </form>
+  </dialog>
 
   <script type="module" src="src/main.js"></script>
 </body>

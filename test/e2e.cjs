@@ -76,11 +76,14 @@ const { chromium } = require('playwright');
 
       // export
       await page.click('[data-view=draft]');
-      await page.evaluate(() => handwriter.exportSVG());
+      await page.click('#export');
+      await page.waitForFunction(() => window.__lastSVG && document.getElementById('export-dialog').open);
       const svg = await page.evaluate(() => window.__lastSVG);
       assert.ok((svg.match(/<path /g) || []).length > 200);
       assert.match(svg, /data-kind="mark"/);
       assert.match(svg, /data-kind="note"/);
+
+      await page.click('#export-dialog button[value=close]');
 
       // accept corrections: baseline matches, draft shows nothing struck
       await page.click('#accept');

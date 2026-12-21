@@ -91,3 +91,12 @@ main { max-width: 1000px; margin: 28px auto 60px; padding: 0 16px; }
 @media (max-width: 760px) {
   #doc { padding: 32px 24px 48px 24px; font-size: 20px; --unit: 24px; }
 }
+
+dialog { border: none; border-radius: 10px; padding: 0; width: min(760px, 94vw); box-shadow: 0 20px 60px rgba(0,0,0,.3); }
+dialog::backdrop { background: rgba(30, 25, 15, .35); }
+.export { padding: 18px 20px; display: grid; gap: 10px; }
+.export h2 { margin: 0; font-size: 17px; }
+.export p { margin: 0; }
+.export .preview { background: #fff; border: 1px solid var(--line); border-radius: 6px; max-height: 55vh; overflow: auto; }
+.export .preview img { display: block; width: 100%; }
+.export .row { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
